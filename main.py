@@ -2,8 +2,13 @@ import re
 import io
 import math
 import requests
+import time
 from pyrogram import Client, filters
 from pyrogram.types import Message, InputMediaPhoto, InputMediaVideo
+
+# Rate limiting - track user requests
+rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
+MAX_REQUESTS_PER_MINUTE = 6  # Adjust this as needed
 
 app = Client(
     "my_bot",
@@ -135,17 +140,32 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
         elif med[0] == "video":
             vids.append(InputMediaVideo(url_to_io_file(med[1], "mp4")))
 
+    # Split media into chunks of 10 items (Telegram's limit for media groups)
+    pic_chunks = [pics[i:i+10] for i in range(0, len(pics), 10)]
+    vid_chunks = [vids[i:i+10] for i in range(0, len(vids), 10)]
+    
     try:
-        if pics:
-            await message.reply_media_group(pics, quote=True)
-        if vids:
-            await message.reply_media_group(vids, quote=True)
+        # Send each chunk of pictures
+        for pic_chunk in pic_chunks:
+            if pic_chunk:
+                await message.reply_media_group(pic_chunk, quote=True)
+        
+        # Send each chunk of videos
+        for vid_chunk in vid_chunks:
+            if vid_chunk:
+                await message.reply_media_group(vid_chunk, quote=True)
+                
     except Exception as e:
         return await message.reply(str(e), quote=True)
 
 @app.on_message(filters.regex(r'instagram\.com/'))
 async def handle_instagram_url(client: Client, message: Message):
     """Handle any message containing Instagram URLs"""
+    # Check rate limit
+    if not check_rate_limit(message.from_user.id):
+        await message.reply("Rate limit exceeded. Please wait a minute before sending more requests.", quote=True)
+        return
+    
     # Find all Instagram URLs in the message
     instagram_urls = re.findall(r'https?://(?:www\.)?instagram\.com/[^\s]+', message.text)
     
@@ -209,7 +229,12 @@ async def snap_tik_handler(client: Client, message: Message, post_url: str):
         for media in medias:
             sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg")))
         sendable[0].caption = tt.group(1) if tt else None
-        await message.reply_media_group(sendable, quote=True)
+        # Split media into chunks of 10 items (Telegram's limit for media groups)
+        media_chunks = [sendable[i:i+10] for i in range(0, len(sendable), 10)]
+        
+        # Send each chunk separately
+        for chunk in media_chunks:
+            await message.reply_media_group(chunk, quote=True)
     else:
         # data-backup=\"...\"
         vid_url = re.search(r'data-backup=\\"(.+?)\\"', result)
@@ -223,6 +248,11 @@ async def snap_tik_handler(client: Client, message: Message, post_url: str):
 @app.on_message(filters.regex(r'tiktok\.com/'))
 async def handle_tiktok_url(client: Client, message: Message):
     """Handle any message containing TikTok URLs"""
+    # Check rate limit
+    if not check_rate_limit(message.from_user.id):
+        await message.reply("Rate limit exceeded. Please wait a minute before sending more requests.", quote=True)
+        return
+    
     # Find all TikTok URLs in the message
     tiktok_urls = re.findall(r'https?://.+?tiktok\.com/[^\s]+', message.text)
     
@@ -231,6 +261,27 @@ async def handle_tiktok_url(client: Client, message: Message):
     
     # Process the first TikTok URL found
     await snap_tik_handler(client, message, tiktok_urls[0])
+def check_rate_limit(user_id: int) -> bool:
+    """Check if a user has exceeded their rate limit
+    Returns True if user is allowed to make a request, False otherwise"""
+    current_time = time.time()
+    
+    if user_id not in rate_limit_dict:
+        rate_limit_dict[user_id] = [current_time]
+        return True
+    
+    # Filter out timestamps older than 1 minute
+    recent_requests = [t for t in rate_limit_dict[user_id] if t > current_time - 60]
+    
+    # Update the user's request timestamps
+    rate_limit_dict[user_id] = recent_requests
+    
+    # Check if user is within limits
+    if len(recent_requests) < MAX_REQUESTS_PER_MINUTE:
+        rate_limit_dict[user_id].append(current_time)
+        return True
+    
+    return False
 
 print("Bot is running...")
 app.run()
