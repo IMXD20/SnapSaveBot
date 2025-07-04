@@ -15,12 +15,14 @@ app = Client(
 # Character set for base conversion
 CHARS_X = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
 
-def url_to_io_file(url: str) -> io.BytesIO:
+def url_to_io_file(url: str, ext: str) -> io.BytesIO:
     """Download content from a URL and return it as an in-memory file."""
     print(url)
     response = requests.get(url, timeout=30)
     response.raise_for_status()
-    return io.BytesIO(response.content)
+    f = io.BytesIO(response.content)
+    f.name = f"media.{ext}"  # Set a default name with the provided extension
+    return f
 
 def decode_string_x(d: str, e: int, f: int) -> str:
     """Decode string from base e to base f"""
@@ -129,9 +131,9 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
     vids = []
     for med in medias:
         if med[0] == "image":
-            pics.append(InputMediaPhoto(url_to_io_file(med[1])))
+            pics.append(InputMediaPhoto(url_to_io_file(med[1], "jpg")))  # Assuming images are in jpg format
         elif med[0] == "video":
-            vids.append(InputMediaVideo(url_to_io_file(med[1])))
+            vids.append(InputMediaVideo(url_to_io_file(med[1], "mp4")))
 
     try:
         if pics:
@@ -205,14 +207,14 @@ async def snap_tik_handler(client: Client, message: Message, post_url: str):
         if not medias:
             return await message.reply("No media found in the response")
         for media in medias:
-            sendable.append(InputMediaPhoto(url_to_io_file(media)))
+            sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg")))
         sendable[0].caption = tt.group(1) if tt else None
         await message.reply_media_group(sendable, quote=True)
     else:
         # data-backup=\"...\"
         vid_url = re.search(r'data-backup=\\"(.+?)\\"', result)
         await message.reply_video(
-            url_to_io_file(vid_url.group(1)) if vid_url else None,
+            url_to_io_file(vid_url.group(1), "mp4") if vid_url else None,
             caption=tt.group(1) if tt else None,
             quote=True
         )
