@@ -158,7 +158,7 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
     except Exception as e:
         return await message.reply(str(e), quote=True)
 
-@app.on_message(filters.regex(r'instagram\.com/'))
+@app.on_message(filters.regex(r'instagram\.com/') & filters.text & filters.private)
 async def handle_instagram_url(client: Client, message: Message):
     """Handle any message containing Instagram URLs"""
     # Check rate limit
@@ -245,7 +245,7 @@ async def snap_tik_handler(client: Client, message: Message, post_url: str):
         )
 
 
-@app.on_message(filters.regex(r'tiktok\.com/'))
+@app.on_message(filters.regex(r'tiktok\.com/') & filters.text & filters.private)
 async def handle_tiktok_url(client: Client, message: Message):
     """Handle any message containing TikTok URLs"""
     # Check rate limit
