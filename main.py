@@ -1,6 +1,10 @@
 import re
 import io
+import os
 import math
+import uuid
+import subprocess
+import tempfile
 import requests
 import time
 from pyrogram import Client, filters
@@ -20,14 +24,84 @@ app = Client(
 # Character set for base conversion
 CHARS_X = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
 
+def generate_random_filename(ext: str) -> str:
+    """Generate a random filename with the given extension"""
+    return f"{uuid.uuid4().hex}.{ext}"
+
 def url_to_io_file(url: str, ext: str) -> io.BytesIO:
-    """Download content from a URL and return it as an in-memory file."""
+    """Download content from a URL and return it as an in-memory file (for images)."""
     print(url)
     response = requests.get(url, timeout=30)
     response.raise_for_status()
     f = io.BytesIO(response.content)
-    f.name = f"media.{ext}"  # Set a default name with the provided extension
+    f.name = generate_random_filename(ext)
     return f
+
+def url_to_disk_file(url: str, ext: str) -> str:
+    """Download content from a URL and save it to disk (for videos)."""
+    print(url)
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    
+    # Create temporary directory if it doesn't exist
+    temp_dir = tempfile.gettempdir()
+    filename = generate_random_filename(ext)
+    filepath = os.path.join(temp_dir, filename)
+    
+    with open(filepath, 'wb') as f:
+        f.write(response.content)
+    
+    return filepath
+
+def get_video_metadata(video_path: str):
+    """Extract video metadata using ffmpeg"""
+    try:
+        # Get video duration, width, height
+        cmd = [
+            'ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams',
+            video_path
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        
+        import json
+        data = json.loads(result.stdout)
+        
+        video_stream = None
+        for stream in data['streams']:
+            if stream['codec_type'] == 'video':
+                video_stream = stream
+                break
+        
+        if not video_stream:
+            return None, None, None, None
+        
+        duration = float(data['format'].get('duration', 0))
+        width = int(video_stream.get('width', 0))
+        height = int(video_stream.get('height', 0))
+        
+        # Generate thumbnail (middle frame)
+        thumbnail_path = generate_random_filename('jpg')
+        thumbnail_full_path = os.path.join(tempfile.gettempdir(), thumbnail_path)
+        
+        middle_time = duration / 2
+        cmd = [
+            'ffmpeg', '-i', video_path, '-ss', str(middle_time), '-vframes', '1',
+            '-y', thumbnail_full_path
+        ]
+        subprocess.run(cmd, capture_output=True, check=True)
+        
+        return thumbnail_full_path, int(duration), width, height
+        
+    except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError, ValueError):
+        return None, None, None, None
+
+def cleanup_file(filepath: str):
+    """Clean up a file from disk"""
+    try:
+        if os.path.exists(filepath):
+            os.remove(filepath)
+    except OSError:
+        pass
 
 def decode_string_x(d: str, e: int, f: int) -> str:
     """Decode string from base e to base f"""
@@ -134,11 +208,29 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
     
     pics = []
     vids = []
+    video_files = []  # Keep track of video files for cleanup
+    
     for med in medias:
         if med[0] == "image":
-            pics.append(InputMediaPhoto(url_to_io_file(med[1], "jpg")))  # Assuming images are in jpg format
+            pics.append(InputMediaPhoto(url_to_io_file(med[1], "jpg")))
         elif med[0] == "video":
-            vids.append(InputMediaVideo(url_to_io_file(med[1], "mp4")))
+            video_path = url_to_disk_file(med[1], "mp4")
+            video_files.append(video_path)
+            
+            thumbnail_path, duration, width, height = get_video_metadata(video_path)
+            
+            video_media = InputMediaVideo(
+                video_path,
+                thumb=thumbnail_path,
+                duration=duration,
+                width=width,
+                height=height
+            )
+            vids.append(video_media)
+            
+            # Add thumbnail to cleanup list if it exists
+            if thumbnail_path:
+                video_files.append(thumbnail_path)
 
     # Split media into chunks of 10 items (Telegram's limit for media groups)
     pic_chunks = [pics[i:i+10] for i in range(0, len(pics), 10)]
@@ -156,7 +248,11 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
                 await message.reply_media_group(vid_chunk, quote=True)
                 
     except Exception as e:
-        return await message.reply(str(e), quote=True)
+        await message.reply(str(e), quote=True)
+    finally:
+        # Clean up video files
+        for file_path in video_files:
+            cleanup_file(file_path)
 
 @app.on_message(filters.regex(r'instagram\.com/') & filters.text & filters.private)
 async def handle_instagram_url(client: Client, message: Message):
@@ -174,7 +270,6 @@ async def handle_instagram_url(client: Client, message: Message):
     
     # Process the first Instagram URL found
     await snap_save_handler(client, message, instagram_urls[0])
-
 
 async def snap_tik_handler(client: Client, message: Message, post_url: str):
     print(post_url)
@@ -217,33 +312,52 @@ async def snap_tik_handler(client: Client, message: Message, post_url: str):
     
     is_album = 'alt=\\"Photo\\"' in result
     sendable = []
+    files_to_cleanup = []
 
     # <div class=\"video-title\">250316 ningning aespa</div>
     tt = re.search(r'<div class=\\"video-title\\">(.+?)</div>', result)
 
-    if is_album:
-        # alt=\"Photo\"><div class=\"dl-footer\"><a href=\"...\"
-        medias = re.findall(r'alt=\\"Photo\\".+?a href=\\"(.+?)\\"', result)
-        if not medias:
-            return await message.reply("No media found in the response")
-        for media in medias:
-            sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg")))
-        sendable[0].caption = tt.group(1) if tt else None
-        # Split media into chunks of 10 items (Telegram's limit for media groups)
-        media_chunks = [sendable[i:i+10] for i in range(0, len(sendable), 10)]
-        
-        # Send each chunk separately
-        for chunk in media_chunks:
-            await message.reply_media_group(chunk, quote=True)
-    else:
-        # data-backup=\"...\"
-        vid_url = re.search(r'data-backup=\\"(.+?)\\"', result)
-        await message.reply_video(
-            url_to_io_file(vid_url.group(1), "mp4") if vid_url else None,
-            caption=tt.group(1) if tt else None,
-            quote=True
-        )
-
+    try:
+        if is_album:
+            # alt=\"Photo\"><div class=\"dl-footer\"><a href=\"...\"
+            medias = re.findall(r'alt=\\"Photo\\".+?a href=\\"(.+?)\\"', result)
+            if not medias:
+                return await message.reply("No media found in the response")
+            for media in medias:
+                sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg")))
+            sendable[0].caption = tt.group(1) if tt else None
+            # Split media into chunks of 10 items (Telegram's limit for media groups)
+            media_chunks = [sendable[i:i+10] for i in range(0, len(sendable), 10)]
+            
+            # Send each chunk separately
+            for chunk in media_chunks:
+                await message.reply_media_group(chunk, quote=True)
+        else:
+            # data-backup=\"...\"
+            vid_url = re.search(r'data-backup=\\"(.+?)\\"', result)
+            if vid_url:
+                video_path = url_to_disk_file(vid_url.group(1), "mp4")
+                files_to_cleanup.append(video_path)
+                
+                thumbnail_path, duration, width, height = get_video_metadata(video_path)
+                if thumbnail_path:
+                    files_to_cleanup.append(thumbnail_path)
+                
+                await message.reply_video(
+                    video_path,
+                    thumb=thumbnail_path,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                    caption=tt.group(1) if tt else None,
+                    quote=True
+                )
+            else:
+                await message.reply("No video found in the response", quote=True)
+    finally:
+        # Clean up files
+        for file_path in files_to_cleanup:
+            cleanup_file(file_path)
 
 @app.on_message(filters.regex(r'tiktok\.com/') & filters.text & filters.private)
 async def handle_tiktok_url(client: Client, message: Message):
@@ -261,6 +375,7 @@ async def handle_tiktok_url(client: Client, message: Message):
     
     # Process the first TikTok URL found
     await snap_tik_handler(client, message, tiktok_urls[0])
+
 def check_rate_limit(user_id: int) -> bool:
     """Check if a user has exceeded their rate limit
     Returns True if user is allowed to make a request, False otherwise"""
