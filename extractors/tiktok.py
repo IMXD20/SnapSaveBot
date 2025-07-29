@@ -35,7 +35,7 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
             "--no-warnings",
             "--no-check-certificate",
             "-o",
-            temp_dir,
+            os.path.join(temp_dir, "%(title)s.%(ext)s"),
             post_url,
         ],
         stdout=subprocess.PIPE,
