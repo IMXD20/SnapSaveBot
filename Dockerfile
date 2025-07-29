@@ -1,7 +1,7 @@
 FROM python:3.11
 WORKDIR /app
 COPY . .
-RUN pip install --no-cache-dir pyroblack tgcrypto requests && \
+RUN pip install --no-cache-dir -r requirements.txt && \
     apt-get update && \
     apt-get install -qq curl xz-utils -y && \
     curl -L "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz" -o /tmp/ffmpeg.tar.xz && \

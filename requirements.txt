@@ -1,0 +1,4 @@
+pyroblack
+tgcrypto
+requests
+yt-dlp
