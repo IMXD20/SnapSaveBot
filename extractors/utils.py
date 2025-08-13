@@ -1,6 +1,7 @@
 import os
 import io
 import re
+import time
 import uuid
 import math
 import json
@@ -22,6 +23,7 @@ def url_to_io_file(url: str, ext: str) -> io.BytesIO:
     print(url)
     response = requests.get(url, timeout=30)
     response.raise_for_status()
+    time.sleep(0.5)  # Optional delay to avoid rate limiting
     f = io.BytesIO(response.content)
     f.name = generate_random_filename(ext)
     return f

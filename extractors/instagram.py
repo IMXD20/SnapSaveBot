@@ -2,6 +2,7 @@ import requests
 import re
 from pyrogram import Client
 from pyrogram.types import Message, InputMediaPhoto, InputMediaVideo
+import os
 
 from .utils import (
     url_to_io_file,
@@ -75,6 +76,8 @@ async def snap_save_handler(client: Client, message: Message, post_url: str):
             pics.append(InputMediaPhoto(url_to_io_file(med[1], "jpg")))
         elif med[0] == "video":
             video_path = url_to_disk_file(med[1], "mp4")
+            if not video_path or not os.path.exists(video_path) or os.path.getsize(video_path) == 0:
+                continue
             video_files.append(video_path)
 
             thumbnail_path, duration, width, height = get_video_metadata(video_path)
