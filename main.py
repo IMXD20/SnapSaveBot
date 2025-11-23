@@ -1,3 +1,4 @@
+import os
 import re
 import time
 from pyrogram import Client, filters
@@ -12,6 +13,7 @@ from pyrogram.types import (
 
 from extractors.instagram import snap_save_handler
 from extractors.tiktok import snap_tik_handler, get_tiktok_data, get_ytdlp_info
+from extractors.utils import get_video_metadata, url_to_disk_file
 
 # Rate limiting - track user requests
 rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
@@ -68,10 +70,12 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
         return
 
     results = []
+    downloads = []
 
     # Check for TikTok URL
     if re.search(r"tiktok\.com/", query):
         data = await get_tiktok_data(query, hq_video=False)
+        print(data)
         
         if "error" in data:
             results.append(
@@ -83,27 +87,36 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
             )
         elif data.get("type") == "album":
             for i, media in enumerate(data["urls"]):
+                pic = url_to_disk_file(media, "jpg")
+                downloads.append(pic)
                 results.append(
                     InlineQueryResultPhoto(
-                        photo_url=media,
-                        thumb_url=media,
-                        title=f"📸 TikTok Photo {i+1}",
-                        caption=data.get("caption"),
+                        photo_url=pic,
                     )
                 )
         elif data.get("type") == "video":
+            vid = url_to_disk_file(data["url"], "mp4")
+            thumbnail_path, duration, width, height = get_video_metadata(vid)
+            downloads.extend([vid, thumbnail_path] if thumbnail_path else [vid])
             results.append(
                 InlineQueryResultVideo(
-                    video_url=data["url"],
+                    video_url=vid,
                     mime_type="video/mp4",
-                    thumb_url=data["url"],
-                    title="🎬 TikTok Video",
+                    thumb_url=thumbnail_path if thumbnail_path else None,
+                    video_height=height,
+                    video_width=width,
+                    video_duration=duration,
+                    title="Tiktok Video",
+                    description=data.get("caption", "None"),
                     caption=data.get("caption"),
                 )
             )
 
     if results:
         await inline_query.answer(results, cache_time=0)
+        for file_path in downloads:
+            if os.path.exists(file_path):
+                os.remove(file_path)
 
 
 def check_rate_limit(user_id: int) -> bool:
