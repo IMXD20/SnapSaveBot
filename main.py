@@ -12,6 +12,7 @@ from pyrogram.types import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     InputMediaPhoto,
+    InputMediaDocument,
     InputMediaVideo,
 )
 
@@ -103,6 +104,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
         for i, media in enumerate(data["urls"]):
             caption: str = data.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(data["urls"]))
             sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg"), caption=caption.strip()))
+
         
         inline_cache[chosen_result.inline_message_id] = {
             "current_index": 0,
@@ -113,9 +115,9 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             chosen_result.inline_message_id,
             media=sendable[0],
             reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("◀️ Previous", callback_data=f"prev {chosen_result.inline_message_id}"),
                 InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
-                InlineKeyboardButton("Previous ◀️", callback_data=f"prev {chosen_result.inline_message_id}")
-            ]])
+            ]]) if len(sendable) > 1 else None
         )
     elif data.get("type") == "video":
         video_path = url_to_disk_file(data["url"], "mp4")
@@ -161,7 +163,7 @@ async def handle_pagination_callback(client: Client, callback_query: CallbackQue
         inline_message_id,
         media=sendable[new_index],
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("Previous ◀️", callback_data=f"prev {inline_message_id}"),
+            InlineKeyboardButton("◀️ Previous", callback_data=f"prev {inline_message_id}"),
             InlineKeyboardButton("Next ▶️", callback_data=f"next {inline_message_id}")
         ]])
     )
