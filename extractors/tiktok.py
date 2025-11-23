@@ -113,12 +113,12 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
             cleanup_file(thumbnail_path)
 
 
-async def get_tiktok_data(post_url: str) -> dict:
+async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
     """
     Extract TikTok media data from a URL.
     Returns a dict with 'error' key on failure, or media info on success.
     """
-    if __is_ytdlp(post_url):
+    if __is_ytdlp(post_url) and hq_video:
         return {"type": "ytdlp", "url": post_url}
 
     headers = {

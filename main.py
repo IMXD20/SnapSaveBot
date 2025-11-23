@@ -71,7 +71,7 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
 
     # Check for TikTok URL
     if re.search(r"tiktok\.com/", query):
-        data = await get_tiktok_data(query)
+        data = await get_tiktok_data(query, hq_video=False)
         
         if "error" in data:
             results.append(
@@ -81,29 +81,6 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
                     description="Failed to fetch TikTok media",
                 )
             )
-        elif data.get("type") == "ytdlp":
-            # Get video info using yt-dlp for inline mode
-            ytdlp_info = await get_ytdlp_info(data["url"])
-            
-            if "error" in ytdlp_info:
-                results.append(
-                    InlineQueryResultArticle(
-                        title="❌ Error",
-                        input_message_content=InputTextMessageContent(ytdlp_info["error"]),
-                        description="Failed to fetch video info",
-                    )
-                )
-            else:
-                results.append(
-                    InlineQueryResultVideo(
-                        video_url=ytdlp_info["url"],
-                        mime_type="video/mp4",
-                        thumb_url=ytdlp_info.get("thumbnail", ytdlp_info["url"]),
-                        title=ytdlp_info.get("title", "TikTok Video"),
-                        description=f"Duration: {ytdlp_info.get('duration', 'Unknown')}s",
-                        caption=ytdlp_info.get("title"),
-                    )
-                )
         elif data.get("type") == "album":
             for i, media in enumerate(data["urls"]):
                 results.append(
