@@ -5,10 +5,14 @@ from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
     InlineQuery,
-    InlineQueryResultCachedVideo,
-    InlineQueryResultCachedPhoto,
+    CallbackQuery,
     InlineQueryResultArticle,
     InputTextMessageContent,
+    ChosenInlineResult,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    InputMediaPhoto,
+    InputMediaVideo,
 )
 
 from extractors.instagram import snap_save_handler
@@ -64,49 +68,105 @@ async def handle_tiktok_url(client: Client, message: Message):
 @app.on_inline_query()
 async def handle_inline_query(client: Client, inline_query: InlineQuery):
     """Handle inline queries for Instagram and TikTok URLs"""
-    query = inline_query.query.strip()
+    query = inline_query.query.strip() or ""
 
-    if not query:
+    if not re.search(r"tiktok\.com/", query):
+        return
+    
+    await inline_query.answer([
+        InlineQueryResultArticle(
+            title="⏳ Processing...",
+            input_message_content=InputTextMessageContent("Processing your request..."),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("•••", callback_data="placeholder")
+            ]])
+        )
+    ], cache_time=0)
+
+
+inline_cache = {}  # {inline_message_id: {current_index: int, sendable: list}}
+
+@app.on_chosen_inline_result()
+async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlineResult):
+    query = chosen_result.query.strip()
+
+    data = await get_tiktok_data(query, hq_video=False)
+
+    if "error" in data:
+        await client.edit_inline_text(
+            chosen_result.inline_message_id,
+            text=data["error"],
+            reply_markup=None
+        )
+    elif data.get("type") == "album":
+        sendable = []
+        for i, media in enumerate(data["urls"]):
+            caption: str = data.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(data["urls"]))
+            sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg"), caption=caption.strip()))
+        
+        inline_cache[chosen_result.inline_message_id] = {
+            "current_index": 0,
+            "sendable": sendable
+        }
+        
+        await client.edit_inline_media(
+            chosen_result.inline_message_id,
+            media=sendable[0],
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
+                InlineKeyboardButton("Previous ◀️", callback_data=f"prev {chosen_result.inline_message_id}")
+            ]])
+        )
+    elif data.get("type") == "video":
+        video_path = url_to_disk_file(data["url"], "mp4")
+        thumbnail_path, duration, width, height = get_video_metadata(video_path)
+
+        await client.edit_inline_media(
+            chosen_result.inline_message_id,
+            media=InputMediaVideo(
+                media=video_path,
+                thumb=thumbnail_path,
+                duration=duration,
+                width=width,
+                height=height,
+                caption=data.get("caption")
+            )
+        )
+
+        os.remove(video_path)
+        if thumbnail_path:
+            os.remove(thumbnail_path)
+
+@app.on_callback_query(filters.regex(r"^(next|prev) (.+)$"))
+async def handle_pagination_callback(client: Client, callback_query: CallbackQuery):
+    action, inline_message_id = callback_query.data.split(" ", 1)
+
+    if inline_message_id not in inline_cache:
+        await callback_query.answer("❌ Session expired. Please try again.", show_alert=True)
         return
 
-    results = []
+    cache_entry = inline_cache[inline_message_id]
+    current_index = cache_entry["current_index"]
+    sendable = cache_entry["sendable"]
+    total_items = len(sendable)
 
-    # Check for TikTok URL
-    if re.search(r"tiktok\.com/", query):
-        data = await get_tiktok_data(query, hq_video=False)
-        
-        if "error" in data:
-            results.append(
-                InlineQueryResultArticle(
-                    title="❌ Error",
-                    input_message_content=InputTextMessageContent(data["error"]),
-                    description="Failed to fetch TikTok media",
-                )
-            )
-        elif data.get("type") == "album":
-            for i, media in enumerate(data["urls"]):
-                pic = await client.send_photo("me", url_to_io_file(media, "jpg"))
-                results.append(
-                    InlineQueryResultCachedPhoto(
-                        photo_file_id=pic.photo.file_id,
-                        caption=data.get("caption")
-                    )
-                )
-        elif data.get("type") == "video":
-            local_vid = url_to_disk_file(data["url"], "mp4")
-            thumbnail_path, duration, width, height = get_video_metadata(local_vid)
-            vid = await client.send_video("me", local_vid, width=width, height=height, duration=duration, thumb=thumbnail_path)
-            os.remove(local_vid)
-            os.remove(thumbnail_path) if thumbnail_path else None
-            results.append(
-                InlineQueryResultCachedVideo(
-                    video_file_id=vid.video.file_id,
-                    caption=data.get("caption")
-                )
-            )
+    if action == "next":
+        new_index = (current_index + 1) % total_items
+    else:  # action == "prev"
+        new_index = (current_index - 1) % total_items
 
-    if results:
-        await inline_query.answer(results, cache_time=0)
+    cache_entry["current_index"] = new_index
+
+    await client.edit_inline_media(
+        inline_message_id,
+        media=sendable[new_index],
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Previous ◀️", callback_data=f"prev {inline_message_id}"),
+            InlineKeyboardButton("Next ▶️", callback_data=f"next {inline_message_id}")
+        ]])
+    )
+
+    await callback_query.answer()
 
 def check_rate_limit(user_id: int) -> bool:
     """Check if a user has exceeded their rate limit
