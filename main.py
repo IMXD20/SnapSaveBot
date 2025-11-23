@@ -5,15 +5,15 @@ from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
     InlineQuery,
-    InlineQueryResultVideo,
-    InlineQueryResultPhoto,
+    InlineQueryResultCachedVideo,
+    InlineQueryResultCachedPhoto,
     InlineQueryResultArticle,
     InputTextMessageContent,
 )
 
 from extractors.instagram import snap_save_handler
-from extractors.tiktok import snap_tik_handler, get_tiktok_data, get_ytdlp_info
-from extractors.utils import get_video_metadata, url_to_disk_file
+from extractors.tiktok import snap_tik_handler, get_tiktok_data
+from extractors.utils import get_video_metadata, url_to_io_file, url_to_disk_file
 
 # Rate limiting - track user requests
 rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
@@ -70,12 +70,10 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
         return
 
     results = []
-    downloads = []
 
     # Check for TikTok URL
     if re.search(r"tiktok\.com/", query):
         data = await get_tiktok_data(query, hq_video=False)
-        print(data)
         
         if "error" in data:
             results.append(
@@ -87,37 +85,28 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
             )
         elif data.get("type") == "album":
             for i, media in enumerate(data["urls"]):
-                pic = url_to_disk_file(media, "jpg")
-                downloads.append(pic)
+                pic = await client.send_photo("me", url_to_io_file(media, "jpg"))
                 results.append(
-                    InlineQueryResultPhoto(
-                        photo_url=pic,
+                    InlineQueryResultCachedPhoto(
+                        photo_file_id=pic.photo.file_id,
+                        caption=data.get("caption")
                     )
                 )
         elif data.get("type") == "video":
-            vid = url_to_disk_file(data["url"], "mp4")
-            thumbnail_path, duration, width, height = get_video_metadata(vid)
-            downloads.extend([vid, thumbnail_path] if thumbnail_path else [vid])
+            local_vid = url_to_disk_file(data["url"], "mp4")
+            thumbnail_path, duration, width, height = get_video_metadata(local_vid)
+            vid = await client.send_video("me", local_vid, width=width, height=height, duration=duration, thumb=thumbnail_path)
+            os.remove(local_vid)
+            os.remove(thumbnail_path) if thumbnail_path else None
             results.append(
-                InlineQueryResultVideo(
-                    video_url=vid,
-                    mime_type="video/mp4",
-                    thumb_url=thumbnail_path if thumbnail_path else None,
-                    video_height=height,
-                    video_width=width,
-                    video_duration=duration,
-                    title="Tiktok Video",
-                    description=data.get("caption", "None"),
-                    caption=data.get("caption"),
+                InlineQueryResultCachedVideo(
+                    video_file_id=vid.video.file_id,
+                    caption=data.get("caption")
                 )
             )
 
     if results:
         await inline_query.answer(results, cache_time=0)
-        for file_path in downloads:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-
 
 def check_rate_limit(user_id: int) -> bool:
     """Check if a user has exceeded their rate limit
