@@ -29,14 +29,14 @@ class MediaResponse(BaseModel):
 async def root():
     return {"message": "SnapSave API is running"}
 
-@app.post("/instagram", response_model=MediaResponse, dependencies=[Depends(verify_api_key)])
+@app.get("/instagram", response_model=MediaResponse, dependencies=[Depends(verify_api_key)])
 async def instagram_endpoint(url: str):
     data = await get_instagram_data(url)
     if "error" in data:
         raise HTTPException(status_code=400, detail=data["error"])
     return data
 
-@app.post("/tiktok", response_model=MediaResponse, dependencies=[Depends(verify_api_key)])
+@app.get("/tiktok", response_model=MediaResponse, dependencies=[Depends(verify_api_key)])
 async def tiktok_endpoint(url: str):
     data = await get_tiktok_data(url, hq_video=False)
     if "error" in data:
