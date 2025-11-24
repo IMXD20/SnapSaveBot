@@ -18,22 +18,28 @@ def generate_random_filename(ext: str) -> str:
     return f"{uuid.uuid4().hex}.{ext}"
 
 
+def download_content(url: str) -> bytes:
+    """Download content from a URL and return bytes."""
+    print(f"Downloading: {url}")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+    }
+    response = requests.get(url, headers=headers, timeout=30)
+    response.raise_for_status()
+    return response.content
+
+
 def url_to_io_file(url: str, ext: str) -> io.BytesIO:
     """Download content from a URL and return it as an in-memory file (for images)."""
-    print(url)
-    response = requests.get(url, timeout=30)
-    response.raise_for_status()
-    time.sleep(0.5)  # Optional delay to avoid rate limiting
-    f = io.BytesIO(response.content)
+    content = download_content(url)
+    f = io.BytesIO(content)
     f.name = generate_random_filename(ext)
     return f
 
 
 def url_to_disk_file(url: str, ext: str) -> str:
     """Download content from a URL and save it to disk (for videos)."""
-    print(url)
-    response = requests.get(url, timeout=30)
-    response.raise_for_status()
+    content = download_content(url)
 
     # Create temporary directory if it doesn't exist
     temp_dir = tempfile.gettempdir()
@@ -41,7 +47,7 @@ def url_to_disk_file(url: str, ext: str) -> str:
     filepath = os.path.join(temp_dir, filename)
 
     with open(filepath, "wb") as f:
-        f.write(response.content)
+        f.write(content)
 
     return filepath
 

@@ -12,13 +12,13 @@ from pyrogram.types import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     InputMediaPhoto,
-    InputMediaDocument,
     InputMediaVideo,
 )
 
-from extractors.instagram import snap_save_handler
-from extractors.tiktok import snap_tik_handler, get_tiktok_data
+from extractors.instagram import get_instagram_data
+from extractors.tiktok import get_tiktok_data
 from extractors.utils import get_video_metadata, url_to_io_file, url_to_disk_file
+from bot_utils import handle_media_download, download_as_ytdlp
 
 # Rate limiting - track user requests
 rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
@@ -47,7 +47,11 @@ async def handle_instagram_url(client: Client, message: Message):
     )
 
     if instagram_urls:
-        await snap_save_handler(client, message, instagram_urls[0])
+        data = await get_instagram_data(instagram_urls[0])
+        if "error" in data:
+            await message.reply(data["error"], quote=True)
+        else:
+            await handle_media_download(client, message, data["results"])
 
 
 @app.on_message(filters.regex(r"tiktok\.com/") & filters.text & filters.private)
@@ -63,7 +67,16 @@ async def handle_tiktok_url(client: Client, message: Message):
     tiktok_urls = re.findall(r"https?://.+?tiktok\.com/[^\s]+", message.text)
 
     if tiktok_urls:
-        await snap_tik_handler(client, message, tiktok_urls[0])
+        data = await get_tiktok_data(tiktok_urls[0])
+        if "error" in data:
+            await message.reply(data["error"], quote=True)
+            return
+        
+        results = data["results"]
+        if results and results[0]["type"] == "ytdlp":
+            await download_as_ytdlp(client, message, results[0]["url"])
+        else:
+            await handle_media_download(client, message, results)
 
 
 @app.on_inline_query()
@@ -99,13 +112,38 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             text=data["error"],
             reply_markup=None
         )
-    elif data.get("type") == "album":
-        sendable = []
-        for i, media in enumerate(data["urls"]):
-            caption: str = data.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(data["urls"]))
-            sendable.append(InputMediaPhoto(url_to_io_file(media, "jpg"), caption=caption.strip()))
+        return
 
-        
+    results = data["results"]
+    if not results:
+        await client.edit_inline_text(
+            chosen_result.inline_message_id,
+            text="❌ No media found.",
+            reply_markup=None
+        )
+        return
+
+    # Check if it's an album (multiple images) or single video
+    # Based on new structure: list of dicts with type='image' or 'video'
+    
+    first_item = results[0]
+    
+    if first_item["type"] == "image":
+        # Album logic
+        sendable = []
+        for i, item in enumerate(results):
+            if item["type"] == "image":
+                caption: str = item.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(results))
+                sendable.append(InputMediaPhoto(url_to_io_file(item["url"], "jpg"), caption=caption.strip()))
+
+        if not sendable:
+             await client.edit_inline_text(
+                chosen_result.inline_message_id,
+                text="❌ No images found.",
+                reply_markup=None
+            )
+             return
+
         inline_cache[chosen_result.inline_message_id] = {
             "current_index": 0,
             "sendable": sendable
@@ -119,8 +157,8 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                 InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
             ]]) if len(sendable) > 1 else None
         )
-    elif data.get("type") == "video":
-        video_path = url_to_disk_file(data["url"], "mp4")
+    elif first_item["type"] == "video":
+        video_path = url_to_disk_file(first_item["url"], "mp4")
         thumbnail_path, duration, width, height = get_video_metadata(video_path)
 
         await client.edit_inline_media(
@@ -131,13 +169,19 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                 duration=duration,
                 width=width,
                 height=height,
-                caption=data.get("caption")
+                caption=first_item.get("caption")
             )
         )
 
         os.remove(video_path)
         if thumbnail_path:
             os.remove(thumbnail_path)
+    elif first_item["type"] == "ytdlp":
+         await client.edit_inline_text(
+            chosen_result.inline_message_id,
+            text="❌ yt-dlp not supported in inline mode yet.",
+            reply_markup=None
+        )
 
 @app.on_callback_query(filters.regex(r"^(next|prev) (.+)$"))
 async def handle_pagination_callback(client: Client, callback_query: CallbackQuery):

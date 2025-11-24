@@ -12,6 +12,8 @@ RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev libffi-dev
     && tar -xf /tmp/ffmpeg.tar.xz --strip-components 1 -C /tmp/ffmpeg \
     && mv /tmp/ffmpeg/ff* /usr/local/bin/ \
     && apk del .build-deps \
-    && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz
+    && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz \
+    && chmod +x start.sh
 
-CMD ["python", "main.py"]
+CMD ["./start.sh"]
+

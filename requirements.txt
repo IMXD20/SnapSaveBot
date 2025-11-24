@@ -2,3 +2,5 @@ pyrotgfork
 tgcrypto
 requests
 yt-dlp
+fastapi
+uvicorn
