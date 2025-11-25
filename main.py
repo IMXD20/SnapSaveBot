@@ -72,9 +72,9 @@ async def handle_tiktok_url(client: Client, message: Message):
             await message.reply(data["error"], quote=True)
             return
         
+        results = data["results"]
         status = await message.reply_text(f"⏳ Downloading via {'yt-dlp' if results and results[0]['type'] == 'ytdlp' else 'snaptik'}...", quote=True)
         
-        results = data["results"]
         if results and results[0]["type"] == "ytdlp":
             await download_as_ytdlp(client, message, results[0]["url"])
         else:
