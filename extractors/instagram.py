@@ -1,5 +1,7 @@
 import re
 import requests
+import base64
+import json
 from .utils import decode_x, extract_js_args
 
 
@@ -50,9 +52,25 @@ async def get_instagram_data(post_url: str) -> dict:
 
     formatted_results = []
     for media_type, url in medias:
+        cleaned_url = url.replace("\\", "")
+        try:
+            token_param = cleaned_url.split("token=", 1)[1].split("&", 1)[0]
+            token_parts = token_param.split(".")
+            if len(token_parts) < 2:
+                raise ValueError("Invalid JWT format")
+            jwt_body = token_parts[1]
+            padded_body = jwt_body + "=" * (-len(jwt_body) % 4)
+            json_body = base64.urlsafe_b64decode(padded_body).decode("utf-8")
+            parsed = json.loads(json_body)
+            final_url = parsed.get("url")
+            if not final_url:
+                raise ValueError("Missing url in token payload")
+        except Exception:
+            final_url = cleaned_url
+
         formatted_results.append({
             "type": media_type,
-            "url": url.replace("\\", "")
+            "url": final_url
         })
 
     return {"results": formatted_results}
