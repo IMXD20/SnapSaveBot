@@ -86,12 +86,19 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
     """Handle inline queries for Instagram and TikTok URLs"""
     query = inline_query.query.strip() or ""
 
-    if not re.search(r"tiktok\.com/", query):
+    # Check if query contains Instagram or TikTok URL
+    has_instagram = re.search(r"instagram\.com/", query)
+    has_tiktok = re.search(r"tiktok\.com/", query)
+    
+    if not has_instagram and not has_tiktok:
         return
+    
+    # Determine platform for title
+    platform = "Instagram" if has_instagram else "TikTok"
     
     await inline_query.answer([
         InlineQueryResultArticle(
-            title="⏳ Processing...",
+            title=f"⏳ Processing {platform}...",
             input_message_content=InputTextMessageContent("Processing your request..."),
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("•••", callback_data="placeholder")
@@ -106,7 +113,21 @@ inline_cache = {}  # {inline_message_id: {current_index: int, sendable: list}}
 async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlineResult):
     query = chosen_result.query.strip()
 
-    data = await get_tiktok_data(query, hq_video=False)
+    # Determine platform
+    is_instagram = re.search(r"instagram\.com/", query)
+    is_tiktok = re.search(r"tiktok\.com/", query)
+    
+    if is_instagram:
+        data = await get_instagram_data(query)
+    elif is_tiktok:
+        data = await get_tiktok_data(query, hq_video=False)
+    else:
+        await client.edit_inline_text(
+            chosen_result.inline_message_id,
+            text="❌ Please provide a valid Instagram or TikTok URL.",
+            reply_markup=None
+        )
+        return
 
     if "error" in data:
         await client.edit_inline_text(
