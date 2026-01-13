@@ -94,9 +94,10 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
     if not result:
         return {"error": "❌ Failed to decode video info"}
 
-    # Extract caption
-    caption_match = re.search(r'<div class=\\"video-title\\">(.+?)</div>', result)
-    caption = caption_match.group(1) if caption_match else None
+    metadata_match = re.search(r'getThumbnail\(\s*[\'"](.+?)[\'"]\s*\)', result)
+    metadata = requests.get(metadata_match.group(1)).json() if metadata_match else {}
+    caption = metadata.get("title", "Tiktok Video")
+    thumbnail = metadata.get("thumbnail_url", "https://placehold.co/300x400?text=No+Thumbnail")
 
     is_album = 'alt=\\"Photo\\"' in result
 
@@ -110,7 +111,8 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
             formatted_results.append({
                 "type": "image",
                 "url": media.replace("\\", ""),
-                "caption": caption
+                "caption": caption,
+                "thumbnail": media.replace("\\", "")
             })
         return {"results": formatted_results}
     else:
@@ -119,7 +121,8 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
             return {"results": [{
                 "type": "video",
                 "url": vid_url.group(1).replace("\\", ""),
-                "caption": caption
+                "caption": caption,
+                "thumbnail": thumbnail
             }]}
         else:
             return {"error": "❌ No video found in response"}

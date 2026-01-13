@@ -43,6 +43,10 @@ async def get_instagram_data(post_url: str) -> dict:
 
     if not result:
         return {"error": "❌ Failed to decode media info"}
+    
+    # <img src=\"https://d.rapidcdn.app/thumb?token=eyJ0...bniuI\" alt=\"Download Instagram SnapX\">
+    thumbnail_match = re.search(r'src=\\"(.+?)\\" alt=\\"Download Instagram SnapX\\"', result)
+    thumbnail = thumbnail_match.group(1) if thumbnail_match else "https://placehold.co/300x400?text=No+Thumbnail"
 
     regex = r'class=\\"icon icon-dl(image|video)\\">.*?<a[^>]+href=\\"([^"]+)\\"'
     medias = re.findall(regex, result)
@@ -70,7 +74,9 @@ async def get_instagram_data(post_url: str) -> dict:
 
         formatted_results.append({
             "type": media_type,
-            "url": final_url
+            "url": final_url,
+            "caption": "",
+            "thumbnail": thumbnail if media_type == "video" else final_url
         })
 
     return {"results": formatted_results}

@@ -20,6 +20,7 @@ async def verify_api_key(x_api_key: str = Header(...)):
 class MediaItem(BaseModel):
     type: str
     url: str
+    thumbnail: str
     caption: Optional[str] = None
 
 class MediaResponse(BaseModel):
