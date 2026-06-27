@@ -113,98 +113,96 @@ inline_cache = {}  # {inline_message_id: {current_index: int, sendable: list}}
 async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlineResult):
     query = chosen_result.query.strip()
 
-    # Determine platform
-    is_instagram = re.search(r"instagram\.com/", query)
-    is_tiktok = re.search(r"tiktok\.com/", query)
-    
-    if is_instagram:
-        data = await get_instagram_data(query)
-    elif is_tiktok:
-        data = await get_tiktok_data(query, hq_video=False)
-    else:
-        await client.edit_inline_text(
-            chosen_result.inline_message_id,
-            text="❌ Please provide a valid Instagram or TikTok URL.",
-            reply_markup=None
-        )
-        return
-
-    if "error" in data:
-        await client.edit_inline_text(
-            chosen_result.inline_message_id,
-            text=data["error"],
-            reply_markup=None
-        )
-        return
-
-    results = data["results"]
-    if not results:
-        await client.edit_inline_text(
-            chosen_result.inline_message_id,
-            text="❌ No media found.",
-            reply_markup=None
-        )
-        return
-
-    # Check if it's an album (multiple images) or single video
-    # Based on new structure: list of dicts with type='image' or 'video'
-    
-    first_item = results[0]
-    
-    if first_item["type"] == "image":
-        # Album logic
-        sendable = []
-        for i, item in enumerate(results):
-            if item["type"] == "image":
-                caption: str = item.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(results))
-                sendable.append(InputMediaPhoto(url_to_io_file(item["url"], "jpg"), caption=caption.strip()))
-
-        if not sendable:
-             await client.edit_inline_text(
+    async def edit_error(text: str):
+        """Helper to edit the inline message to show an error."""
+        try:
+            await client.edit_inline_text(
                 chosen_result.inline_message_id,
-                text="❌ No images found.",
-                reply_markup=None
+                text=text,
+                reply_markup=None,
             )
-             return
+        except Exception:
+            pass  # Best-effort; don't raise if the edit itself fails
 
-        inline_cache[chosen_result.inline_message_id] = {
-            "current_index": 0,
-            "sendable": sendable
-        }
-        
-        await client.edit_inline_media(
-            chosen_result.inline_message_id,
-            media=sendable[0],
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("◀️ Previous", callback_data=f"prev {chosen_result.inline_message_id}"),
-                InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
-            ]]) if len(sendable) > 1 else None
-        )
-    elif first_item["type"] == "video":
-        video_path = url_to_disk_file(first_item["url"], "mp4")
-        thumbnail_path, duration, width, height = get_video_metadata(video_path)
+    try:
+        # Determine platform
+        is_instagram = re.search(r"instagram\.com/", query)
+        is_tiktok = re.search(r"tiktok\.com/", query)
 
-        await client.edit_inline_media(
-            chosen_result.inline_message_id,
-            media=InputMediaVideo(
-                media=video_path,
-                thumb=thumbnail_path,
-                duration=duration,
-                width=width,
-                height=height,
-                caption=first_item.get("caption")
+        if is_instagram:
+            data = await get_instagram_data(query)
+        elif is_tiktok:
+            data = await get_tiktok_data(query, hq_video=False)
+        else:
+            await edit_error("❌ Please provide a valid Instagram or TikTok URL.")
+            return
+
+        if "error" in data:
+            await edit_error(data["error"])
+            return
+
+        results = data["results"]
+        if not results:
+            await edit_error("❌ No media found.")
+            return
+
+        # Check if it's an album (multiple images) or single video
+        # Based on new structure: list of dicts with type='image' or 'video'
+
+        first_item = results[0]
+
+        if first_item["type"] == "image":
+            # Album logic
+            sendable = []
+            for i, item in enumerate(results):
+                if item["type"] == "image":
+                    caption: str = item.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(results))
+                    sendable.append(InputMediaPhoto(url_to_io_file(item["url"], "jpg"), caption=caption.strip()))
+
+            if not sendable:
+                await edit_error("❌ No images found.")
+                return
+
+            inline_cache[chosen_result.inline_message_id] = {
+                "current_index": 0,
+                "sendable": sendable
+            }
+
+            await client.edit_inline_media(
+                chosen_result.inline_message_id,
+                media=sendable[0],
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("◀️ Previous", callback_data=f"prev {chosen_result.inline_message_id}"),
+                    InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
+                ]]) if len(sendable) > 1 else None
             )
-        )
+        elif first_item["type"] == "video":
+            video_path = url_to_disk_file(first_item["url"], "mp4")
+            thumbnail_path, duration, width, height = get_video_metadata(video_path)
 
-        os.remove(video_path)
-        if thumbnail_path:
-            os.remove(thumbnail_path)
-    elif first_item["type"] == "ytdlp":
-         await client.edit_inline_text(
-            chosen_result.inline_message_id,
-            text="❌ yt-dlp not supported in inline mode yet.",
-            reply_markup=None
-        )
+            try:
+                await client.edit_inline_media(
+                    chosen_result.inline_message_id,
+                    media=InputMediaVideo(
+                        media=video_path,
+                        thumb=thumbnail_path,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                        caption=first_item.get("caption")
+                    )
+                )
+            finally:
+                os.remove(video_path)
+                if thumbnail_path:
+                    os.remove(thumbnail_path)
+        elif first_item["type"] == "ytdlp":
+            await edit_error("❌ yt-dlp not supported in inline mode yet.")
+
+    except Exception as e:
+        # Catch-all: any unhandled error edits the message instead of freezing it
+        await edit_error(f"❌ Something went wrong: {str(e)[:200]}")
+
 
 @app.on_callback_query(filters.regex(r"^(next|prev) (.+)$"))
 async def handle_pagination_callback(client: Client, callback_query: CallbackQuery):

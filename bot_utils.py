@@ -1,6 +1,6 @@
 import os
+import asyncio
 import tempfile
-import subprocess
 from pyrogram import Client
 from pyrogram.types import Message, InputMediaPhoto, InputMediaVideo
 from extractors.utils import url_to_io_file, url_to_disk_file, get_video_metadata, cleanup_file
@@ -61,38 +61,53 @@ async def handle_media_download(client: Client, message: Message, media_data: li
 
 async def download_as_ytdlp(client: Client, message: Message, post_url: str):
     """Download video using yt-dlp"""
-    temp_dir = tempfile.gettempdir()
-    ps = subprocess.Popen(
-        [
-            "yt-dlp",
-            "--no-warnings",
-            "--no-check-certificate",
-            "-o",
-            os.path.join(temp_dir, "%(title)s.%(ext)s"),
-            post_url,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+
+    # FIX 1: Use a unique per-request temp directory so concurrent downloads
+    # never see each other's files in the same folder.
+    request_dir = tempfile.mkdtemp()
+
+    output_template = os.path.join(request_dir, "%(title)s.%(ext)s")
+
+    # FIX 2: Use asyncio.create_subprocess_exec instead of blocking
+    # subprocess.Popen so the event loop stays free for other requests.
+    process = await asyncio.create_subprocess_exec(
+        "yt-dlp",
+        "--no-warnings",
+        "--no-check-certificate",
+        "-o", output_template,
+        post_url,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
 
-    stdout, stderr = ps.communicate()
-    if ps.returncode != 0:
+    _, stderr = await process.communicate()
+
+    if process.returncode != 0:
         await message.reply(
             f"❌ yt-dlp failed: `{stderr.decode()[:200]}`", quote=True
         )
+        # Clean up the empty temp dir
+        try:
+            os.rmdir(request_dir)
+        except OSError:
+            pass
         return
 
-    # Find the downloaded video file
+    # Find the downloaded video file inside this request's private directory
     video_files = [
-        f for f in os.listdir(temp_dir)
+        f for f in os.listdir(request_dir)
         if f.endswith(('.mp4', '.mkv', '.webm', '.mov'))
     ]
-    
+
     if not video_files:
         await message.reply("❌ No video file found after download.", quote=True)
+        try:
+            os.rmdir(request_dir)
+        except OSError:
+            pass
         return
 
-    video_path = os.path.join(temp_dir, video_files[0])
+    video_path = os.path.join(request_dir, video_files[0])
     thumbnail_path, duration, width, height = get_video_metadata(video_path)
 
     try:
@@ -108,3 +123,8 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
         cleanup_file(video_path)
         if thumbnail_path:
             cleanup_file(thumbnail_path)
+        # Remove the now-empty per-request directory
+        try:
+            os.rmdir(request_dir)
+        except OSError:
+            pass
