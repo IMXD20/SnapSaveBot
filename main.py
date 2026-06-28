@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import mimetypes
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
@@ -13,7 +14,11 @@ from pyrogram.types import (
     InlineKeyboardButton,
     InputMediaPhoto,
     InputMediaVideo,
+    InputMedia,
 )
+
+# Monkey-patch to fix pyrogram bug: 'InputMediaVideo' object has no attribute 'guess_mime_type'
+InputMedia.guess_mime_type = lambda self, filename: mimetypes.guess_type(filename)[0]
 
 from extractors.instagram import get_instagram_data
 from extractors.tiktok import get_tiktok_data
