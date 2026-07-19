@@ -194,17 +194,21 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
     thumbnail = media.get("thumbnail", "https://placehold.co/300x400?text=No+Thumbnail")
 
     # --- Slideshow / photo post ---
-    if media_type == "image":
-        slides = media.get("images") or media.get("slides") or []
+    # Check for images array first — it is the reliable indicator of a slideshow.
+    # The API may return type="video" or type="photo"/"photoMode" for slideshows,
+    # so we don't rely solely on the type field.
+    slides = media.get("images") or media.get("slides") or []
+    is_slideshow = bool(slides) or media_type in ("image", "photo", "photoMode")
+    if is_slideshow:
         if not slides:
             return {"error": "❌ No images found in slideshow"}
         return {
             "results": [
                 {
                     "type": "image",
-                    "url": (slide if isinstance(slide, str) else slide.get("url", "")),
+                    "url": (slide if isinstance(slide, str) else slide.get("downloadUrl") or slide.get("url", "")),
                     "caption": caption,
-                    "thumbnail": (slide if isinstance(slide, str) else slide.get("url", "")),
+                    "thumbnail": (slide if isinstance(slide, str) else slide.get("thumbnail") or slide.get("url", "")),
                 }
                 for slide in slides
             ]
