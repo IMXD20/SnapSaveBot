@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import re
@@ -23,7 +24,8 @@ async def get_instagram_data(post_url: str) -> dict:
     form_data = {"url": post_url}
 
     try:
-        response = requests.post(
+        response = await asyncio.to_thread(
+            requests.post,
             "https://snapsave.app/action.php?lang=en",
             data=form_data,
             headers=headers,
@@ -38,21 +40,36 @@ async def get_instagram_data(post_url: str) -> dict:
         response.text
     )
 
-    if not all([encoded_string, base, alphabet, shift is not None, offset is not None, length is not None]):
+    if not all(
+        [
+            encoded_string,
+            base,
+            alphabet,
+            shift is not None,
+            offset is not None,
+            length is not None,
+        ]
+    ):
         return {"error": "❌ Failed to extract media info"}
 
     result = decode_x(encoded_string, base, alphabet, shift, offset, length)
 
     if not result:
         return {"error": "❌ Failed to decode media info"}
-    
+
     # <img src=\"https://d.rapidcdn.app/thumb?token=eyJ0...bniuI\" alt=\"Download Instagram SnapX\">
-    thumbnail_match = re.search(r'src=\\"(.+?)\\" alt=\\"Download Instagram SnapX\\"', result)
-    thumbnail = thumbnail_match.group(1) if thumbnail_match else "https://placehold.co/300x400?text=No+Thumbnail"
+    thumbnail_match = re.search(
+        r'src=\\"(.+?)\\" alt=\\"Download Instagram SnapX\\"', result
+    )
+    thumbnail = (
+        thumbnail_match.group(1)
+        if thumbnail_match
+        else "https://placehold.co/300x400?text=No+Thumbnail"
+    )
 
     regex = r'class=\\"icon icon-dl(image|video)\\">.*?<a[^>]+href=\\"([^"]+)\\"'
     medias = re.findall(regex, result)
-    
+
     if not medias:
         return {"error": "❌ No media found in the post"}
 
@@ -74,11 +91,13 @@ async def get_instagram_data(post_url: str) -> dict:
         except Exception:
             final_url = cleaned_url
 
-        formatted_results.append({
-            "type": media_type,
-            "url": final_url,
-            "caption": "",
-            "thumbnail": thumbnail if media_type == "video" else final_url
-        })
+        formatted_results.append(
+            {
+                "type": media_type,
+                "url": final_url,
+                "caption": "",
+                "thumbnail": thumbnail if media_type == "video" else final_url,
+            }
+        )
 
     return {"results": formatted_results}

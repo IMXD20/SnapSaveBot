@@ -3,12 +3,17 @@ import io
 import math
 import asyncio
 import tempfile
-import threading
 import concurrent.futures
 from PIL import Image, ImageDraw
 from pyrogram import Client
 from pyrogram.types import Message, InputMediaPhoto, InputMediaVideo
-from extractors.utils import url_to_io_file, url_to_disk_file, get_video_metadata, cleanup_file, download_content
+from extractors.utils import (
+    url_to_io_file,
+    url_to_disk_file,
+    get_video_metadata,
+    cleanup_file,
+    download_content,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +51,7 @@ def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
     else:
         cols = math.ceil(math.sqrt(n))
 
-    sep = 4                          # px between cells
+    sep = 4  # px between cells
     bg_color = (15, 15, 15)
 
     col_w = (canvas_width - sep * (cols - 1)) // cols  # width of each column slot
@@ -64,11 +69,13 @@ def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
         images = list(pool.map(_fetch, image_urls))
 
     # replace failed downloads with a placeholder
-    images = [img if img is not None else Image.new("RGB", (col_w, col_w), bg_color)
-              for img in images]
+    images = [
+        img if img is not None else Image.new("RGB", (col_w, col_w), bg_color)
+        for img in images
+    ]
 
     # --- split images into rows ---
-    rows_imgs = [images[i:i + cols] for i in range(0, n, cols)]
+    rows_imgs = [images[i : i + cols] for i in range(0, n, cols)]
 
     # --- calculate row heights ---
     # Each image in a row is conceptually scaled to col_w wide;
@@ -119,17 +126,18 @@ def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
         by1 = pad
         by2 = pad + font_size + pad
         draw.rounded_rectangle([bx1, by1, bx2, by2], radius=6, fill=(0, 0, 0, 180))
-        draw.text(((bx1 + bx2) / 2, (by1 + by2) / 2), badge_text,
-                  fill=(255, 255, 255), anchor="mm")
+        draw.text(
+            ((bx1 + bx2) / 2, (by1 + by2) / 2),
+            badge_text,
+            fill=(255, 255, 255),
+            anchor="mm",
+        )
 
     # --- save to temp file ---
     fd, path = tempfile.mkstemp(suffix=".jpg")
     os.close(fd)
     canvas.save(path, "JPEG", quality=92, optimize=True)
     return path
-
-
-
 
 
 def _get_thumb(media: dict) -> str | None:
@@ -163,46 +171,59 @@ async def handle_media_download(client: Client, message: Message, media_data: li
     """
     pics = []
     vids = []
-    video_files = []   # paths to clean up
+    video_files = []  # paths to clean up
 
     for media in media_data:
         if media["type"] == "image":
-            pics.append(InputMediaPhoto(
-                url_to_io_file(media["url"], "jpg"),
-                caption=media.get("caption"),
-            ))
+            io_file = await asyncio.to_thread(url_to_io_file, media["url"], "jpg")
+            pics.append(
+                InputMediaPhoto(
+                    io_file,
+                    caption=media.get("caption"),
+                )
+            )
 
         elif media["type"] == "video":
-            video_path = url_to_disk_file(media["url"], "mp4")
+            video_path = await asyncio.to_thread(url_to_disk_file, media["url"], "mp4")
 
-            if not video_path or not os.path.exists(video_path) or os.path.getsize(video_path) == 0:
+            if (
+                not video_path
+                or not os.path.exists(video_path)
+                or os.path.getsize(video_path) == 0
+            ):
                 continue
 
             video_files.append(video_path)
 
             # Try thumbnail URL first, then fall back to ffmpeg
-            thumb_path = _get_thumb(media)
+            thumb_path = await asyncio.to_thread(_get_thumb, media)
             if thumb_path:
                 video_files.append(thumb_path)
                 # Still extract duration/dimensions via ffprobe (no thumbnail needed)
-                _, duration, width, height = get_video_metadata(video_path)
+                _, duration, width, height = await asyncio.to_thread(
+                    get_video_metadata, video_path
+                )
             else:
-                thumb_path, duration, width, height = get_video_metadata(video_path)
+                thumb_path, duration, width, height = await asyncio.to_thread(
+                    get_video_metadata, video_path
+                )
                 if thumb_path:
                     video_files.append(thumb_path)
 
-            vids.append(InputMediaVideo(
-                video_path,
-                thumb=thumb_path,
-                duration=duration,
-                width=width,
-                height=height,
-                caption=media.get("caption"),
-            ))
+            vids.append(
+                InputMediaVideo(
+                    video_path,
+                    thumb=thumb_path,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                    caption=media.get("caption"),
+                )
+            )
 
     # Split into chunks of 10 (Telegram limit)
-    pic_chunks = [pics[i: i + 10] for i in range(0, len(pics), 10)]
-    vid_chunks = [vids[i: i + 10] for i in range(0, len(vids), 10)]
+    pic_chunks = [pics[i : i + 10] for i in range(0, len(pics), 10)]
+    vid_chunks = [vids[i : i + 10] for i in range(0, len(vids), 10)]
 
     try:
         for chunk in pic_chunks:
@@ -230,7 +251,8 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
         "yt-dlp",
         "--no-warnings",
         "--no-check-certificate",
-        "-o", output_template,
+        "-o",
+        output_template,
         post_url,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -239,9 +261,7 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
     _, stderr = await process.communicate()
 
     if process.returncode != 0:
-        await message.reply(
-            f"❌ yt-dlp failed: `{stderr.decode()[:200]}`", quote=True
-        )
+        await message.reply(f"❌ yt-dlp failed: `{stderr.decode()[:200]}`", quote=True)
         try:
             os.rmdir(request_dir)
         except OSError:
@@ -249,7 +269,8 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
         return
 
     video_files = [
-        f for f in os.listdir(request_dir)
+        f
+        for f in os.listdir(request_dir)
         if f.endswith((".mp4", ".mkv", ".webm", ".mov"))
     ]
 
@@ -262,7 +283,9 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str):
         return
 
     video_path = os.path.join(request_dir, video_files[0])
-    thumbnail_path, duration, width, height = get_video_metadata(video_path)
+    thumbnail_path, duration, width, height = await asyncio.to_thread(
+        get_video_metadata, video_path
+    )
 
     try:
         await message.reply_video(

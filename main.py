@@ -18,7 +18,12 @@ from pyrogram.types import (
 
 from extractors.instagram import get_instagram_data
 from extractors.tiktok import get_tiktok_data
-from extractors.utils import get_video_metadata, url_to_disk_file, cleanup_file
+from extractors.utils import (
+    get_video_metadata,
+    url_to_disk_file,
+    cleanup_file,
+    url_to_io_file,
+)
 from bot_utils import handle_media_download, download_as_ytdlp, make_collage
 
 # Rate limiting - track user requests
@@ -72,46 +77,51 @@ async def handle_tiktok_url(client: Client, message: Message):
         if "error" in data:
             await message.reply(data["error"], quote=True)
             return
-        
+
         results = data["results"]
-        status = await message.reply_text(f"⏳ Downloading via {'yt-dlp' if results and results[0]['type'] == 'ytdlp' else 'snaptik'}...", quote=True)
-        
+        status = await message.reply_text(
+            f"⏳ Downloading via {'yt-dlp' if results and results[0]['type'] == 'ytdlp' else 'snaptik'}...",
+            quote=True,
+        )
+
         if results and results[0]["type"] == "ytdlp":
             await download_as_ytdlp(client, message, results[0]["url"])
         else:
             await handle_media_download(client, message, results)
         await status.delete()
 
+
 @app.on_inline_query()
 async def handle_inline_query(client: Client, inline_query: InlineQuery):
-    """Handle inline queries for Instagram and TikTok URLs"""
-    query = inline_query.query.strip() or ""
-
-    # Check if query contains Instagram or TikTok URL
-    has_instagram = re.search(r"instagram\.com/", query)
-    has_tiktok = re.search(r"tiktok\.com/", query)
-    
-    if not has_instagram and not has_tiktok:
+    query = inline_query.query.strip()
+    platform = (
+        "Instagram"
+        if "instagram.com/" in query
+        else ("TikTok" if "tiktok.com/" in query else None)
+    )
+    if not platform:
         return
-    
-    # Determine platform for title
-    platform = "Instagram" if has_instagram else "TikTok"
-    
-    await inline_query.answer([
-        InlineQueryResultArticle(
-            title=f"⏳ Processing {platform}...",
-            input_message_content=InputTextMessageContent("Processing your request..."),
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("•••", callback_data="placeholder")
-            ]])
-        )
-    ], cache_time=0)
 
-
+    await inline_query.answer(
+        [
+            InlineQueryResultArticle(
+                title=f"⏳ Processing {platform}...",
+                input_message_content=InputTextMessageContent(
+                    "Processing your request..."
+                ),
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("•••", callback_data="placeholder")]]
+                ),
+            )
+        ],
+        cache_time=0,
+    )
 
 
 @app.on_chosen_inline_result()
-async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlineResult):
+async def handle_chosen_inline_result(
+    client: Client, chosen_result: ChosenInlineResult
+):
     query = chosen_result.query.strip()
 
     async def edit_error(text: str):
@@ -154,15 +164,15 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
 
         if first_item["type"] == "image":
             # Build a collage from all photos and send it as a single image
-            image_urls = [item["url"] for item in results if item.get("type") == "image"]
+            image_urls = [
+                item["url"] for item in results if item.get("type") == "image"
+            ]
             if not image_urls:
                 await edit_error("❌ No images found.")
                 return
 
             loop = asyncio.get_event_loop()
-            collage_path = await loop.run_in_executor(
-                None, make_collage, image_urls
-            )
+            collage_path = await loop.run_in_executor(None, make_collage, image_urls)
             try:
                 await client.edit_inline_media(
                     chosen_result.inline_message_id,
@@ -174,23 +184,29 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             finally:
                 cleanup_file(collage_path)
         elif first_item["type"] == "video":
-            video_path = url_to_disk_file(first_item["url"], "mp4")
+            video_path = await asyncio.to_thread(
+                url_to_disk_file, first_item["url"], "mp4"
+            )
 
             # Download thumbnail from URL when available; fall back to ffmpeg
             thumb_url: str | None = first_item.get("thumbnail")
             thumb_path: str | None = None
             if thumb_url:
                 try:
-                    thumb_io = url_to_io_file(thumb_url, "jpg")
+                    thumb_io = await asyncio.to_thread(url_to_io_file, thumb_url, "jpg")
                     fd, thumb_path = tempfile.mkstemp(suffix=".jpg")
                     with os.fdopen(fd, "wb") as _f:
                         _f.write(thumb_io.read())
                 except Exception:
                     thumb_path = None
 
-            _, duration, width, height = get_video_metadata(video_path)
+            _, duration, width, height = await asyncio.to_thread(
+                get_video_metadata, video_path
+            )
             if thumb_path is None:
-                thumb_path, duration, width, height = get_video_metadata(video_path)
+                thumb_path, duration, width, height = await asyncio.to_thread(
+                    get_video_metadata, video_path
+                )
 
             try:
                 await client.edit_inline_media(
@@ -202,7 +218,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                         width=width,
                         height=height,
                         caption=first_item.get("caption"),
-                    )
+                    ),
                 )
             finally:
                 os.remove(video_path)
@@ -214,7 +230,6 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
     except Exception as e:
         # Catch-all: any unhandled error edits the message instead of freezing it
         await edit_error(f"❌ Something went wrong: {str(e)[:200]}")
-
 
 
 def check_rate_limit(user_id: int) -> bool:

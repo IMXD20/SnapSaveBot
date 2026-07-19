@@ -36,7 +36,16 @@ async def get_instagram_data(post_url: str) -> dict:
         response.text
     )
 
-    if not all([encoded_string, base, alphabet, shift is not None, offset is not None, length is not None]):
+    if not all(
+        [
+            encoded_string,
+            base,
+            alphabet,
+            shift is not None,
+            offset is not None,
+            length is not None,
+        ]
+    ):
         return {"error": "❌ Failed to extract media info"}
 
     result = decode_x(encoded_string, base, alphabet, shift, offset, length)
@@ -46,18 +55,17 @@ async def get_instagram_data(post_url: str) -> dict:
 
     regex = r'class=\\"icon icon-dl(image|video)\\">.*?<a[^>]+href=\\"([^"]+)\\"'
     medias = re.findall(regex, result)
-    
+
     if not medias:
         return {"error": "❌ No media found in the post"}
 
     formatted_results = []
     for media_type, url in medias:
         jwt_body = url.split("token=")[1].split("&")[0].split(".")[1]
-        json_body = base64.urlsafe_b64decode(jwt_body + '==').decode('utf-8')
-        formatted_results.append({
-            "type": media_type,
-            "url": json.loads(json_body)["url"]
-        })
+        json_body = base64.urlsafe_b64decode(jwt_body + "==").decode("utf-8")
+        formatted_results.append(
+            {"type": media_type, "url": json.loads(json_body)["url"]}
+        )
 
     return {"results": formatted_results}
 
@@ -66,14 +74,15 @@ async def get_instagram_data(post_url: str) -> dict:
 if __name__ == "__main__":
     url = "https://www.instagram.com/p/DOiM-KCjxIn/"
     import asyncio
+
     data = asyncio.run(get_instagram_data(url))
     for item in data.get("results", []):
         print(f"Downloading {item['type']}: {item['url']}")
-        requests.get(item['url']).iter_content(chunk_size=8192)
+        requests.get(item["url"]).iter_content(chunk_size=8192)
         # Save to file with appropriate extension
-        ext = 'jpg' if item['type'] == 'image' else 'mp4'
+        ext = "jpg" if item["type"] == "image" else "mp4"
         filename = f"download_{hash(item['url']) % 10**8}.{ext}"
-        with open(filename, 'wb') as f:
-            for chunk in requests.get(item['url']).iter_content(chunk_size=8192):
+        with open(filename, "wb") as f:
+            for chunk in requests.get(item["url"]).iter_content(chunk_size=8192):
                 if chunk:
                     f.write(chunk)

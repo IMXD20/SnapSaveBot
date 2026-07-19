@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -9,21 +10,10 @@ import requests
 
 
 # ---------------------------------------------------------------------------
-# SnapTik secret key (reconstructed from snaptik.app/js/core.min.js)
-# JS: l+s+n+h+_ where:
-#   l = [115,110,52,112].map(charCode)  → "sn4p"
-#   s = "s0j^" each char +1            → "t1k_"
-#   n = atob("djNyMQ==")               → "v3r1"
-#   h = "fy20"
-#   _ = [50,54].map(charCode)          → "26"
+# SnapTik secret key
 # ---------------------------------------------------------------------------
 def _build_secret_key() -> str:
-    l = "".join(chr(c) for c in [115, 110, 52, 112])
-    s = "".join(chr(ord(c) + 1) for c in "s0j^")
-    n = base64.b64decode("djNyMQ==").decode()
-    h = "fy20"
-    _ = "".join(chr(c) for c in [50, 54])
-    return l + s + n + h + _
+    return "sn4pt1k_v3r1fy2026"
 
 
 _SECRET_KEY = _build_secret_key()
@@ -74,12 +64,6 @@ def _solve_challenge(challenge: dict) -> int:
 # Token / X-Verify generation
 # ---------------------------------------------------------------------------
 def _get_x_verify() -> str:
-    """
-    1. POST /api/token  → {id, p}  (p is AES-256-CBC encrypted challenge)
-    2. Decrypt p with SHA-256(secret_key + ":" + id) as key
-    3. Solve the embedded math challenge
-    4. Return  id:answer:_e:_h  (used as X-Verify header)
-    """
     resp = requests.post(
         "https://snaptik.app/api/token",
         headers=_BASE_HEADERS,
@@ -112,38 +96,13 @@ def _get_x_verify() -> str:
 def __is_ytdlp(post_url: str) -> bool:
     """Determine if the URL resolves to a direct /video/ path (needs yt-dlp)."""
     try:
-        r = requests.head(post_url, timeout=10, allow_redirects=False)
-        loc = r.headers.get("location", "")
-        parts = loc.split("/")
-        if len(parts) > 4:
-            return parts[4] == "video"
+        loc = requests.head(post_url, timeout=10, allow_redirects=False).headers.get(
+            "location", ""
+        )
+        return len(loc.split("/")) > 4 and loc.split("/")[4] == "video"
     except requests.RequestException:
         pass
     return False
-
-
-async def get_ytdlp_info(post_url: str) -> dict:
-    """Get video info using yt-dlp without downloading (for inline queries)."""
-    try:
-        ps = subprocess.Popen(
-            ["yt-dlp", "--no-warnings", "--no-check-certificate", "--dump-json", post_url],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        stdout, stderr = ps.communicate()
-        if ps.returncode != 0:
-            return {"error": f"Failed to get video info: {stderr.decode()[:100]}"}
-        info = json.loads(stdout.decode())
-        return {
-            "url": info.get("url"),
-            "title": info.get("title"),
-            "thumbnail": info.get("thumbnail"),
-            "duration": info.get("duration"),
-            "width": info.get("width"),
-            "height": info.get("height"),
-        }
-    except Exception as e:
-        return {"error": f"Failed to parse video info: {str(e)[:100]}"}
 
 
 # ---------------------------------------------------------------------------
@@ -161,25 +120,30 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
         {"results": [...]}   on success
         {"error": "..."}     on failure
     """
-    if __is_ytdlp(post_url) and hq_video:
+    is_ytdlp_url = await asyncio.to_thread(__is_ytdlp, post_url)
+    if is_ytdlp_url and hq_video:
         return {"results": [{"type": "ytdlp", "url": post_url}]}
 
     # --- Step 1: obtain X-Verify token ---
     try:
-        x_verify = _get_x_verify()
+        x_verify = await asyncio.to_thread(_get_x_verify)
     except Exception as e:
         return {"error": f"❌ Failed to retrieve token from SnapTik: {str(e)[:120]}"}
 
     # --- Step 2: call the extract API ---
     extract_headers = {
         **_BASE_HEADERS,
-        "Content-Type": "",          # not needed for GET
+        "Content-Type": "",  # not needed for GET
         "X-Verify": x_verify,
     }
-    extract_url = "https://snaptik.app/api/extract?url=" + urllib.parse.quote(post_url, safe="")
+    extract_url = "https://snaptik.app/api/extract?url=" + urllib.parse.quote(
+        post_url, safe=""
+    )
 
     try:
-        resp = requests.get(extract_url, headers=extract_headers, timeout=30)
+        resp = await asyncio.to_thread(
+            requests.get, extract_url, headers=extract_headers, timeout=30
+        )
         resp.raise_for_status()
         data = resp.json()
     except requests.RequestException as e:
@@ -206,9 +170,17 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
             "results": [
                 {
                     "type": "image",
-                    "url": (slide if isinstance(slide, str) else slide.get("downloadUrl") or slide.get("url", "")),
+                    "url": (
+                        slide
+                        if isinstance(slide, str)
+                        else slide.get("downloadUrl") or slide.get("url", "")
+                    ),
                     "caption": caption,
-                    "thumbnail": (slide if isinstance(slide, str) else slide.get("thumbnail") or slide.get("url", "")),
+                    "thumbnail": (
+                        slide
+                        if isinstance(slide, str)
+                        else slide.get("thumbnail") or slide.get("url", "")
+                    ),
                 }
                 for slide in slides
             ]
