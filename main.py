@@ -12,6 +12,8 @@ from pyrogram.types import (
     ChosenInlineResult,
     InputMediaPhoto,
     InputMediaVideo,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
 )
 
 from extractors.instagram import get_instagram_data
