@@ -159,11 +159,6 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                 await edit_error("❌ No images found.")
                 return
 
-            caption_text = (first_item.get("caption") or "").strip()
-            n = len(image_urls)
-            if n > 1:
-                caption_text = (caption_text + f"\n\n📸 {n} photos").strip()
-
             loop = asyncio.get_event_loop()
             collage_path = await loop.run_in_executor(
                 None, make_collage, image_urls
@@ -173,7 +168,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                     chosen_result.inline_message_id,
                     media=InputMediaPhoto(
                         media=collage_path,
-                        caption=caption_text or None,
+                        caption=None,
                     ),
                 )
             finally:

@@ -5,7 +5,7 @@ import asyncio
 import tempfile
 import threading
 import concurrent.futures
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 from pyrogram import Client
 from pyrogram.types import Message, InputMediaPhoto, InputMediaVideo
 from extractors.utils import url_to_io_file, url_to_disk_file, get_video_metadata, cleanup_file, download_content
@@ -87,28 +87,23 @@ def make_collage(image_urls: list[str], max_cell_size: int = 720) -> str:
         x = col * (cell_w + sep)
         y = row * (cell_h + sep)
 
-        # --- blurred background (letterbox filler) ---
-        bg = img.copy().resize((cell_w, cell_h), Image.LANCZOS)
-        bg = bg.filter(ImageFilter.GaussianBlur(radius=20))
-        # darken it
-        dark = Image.new("RGB", (cell_w, cell_h), (0, 0, 0))
-        bg = Image.blend(bg, dark, alpha=0.45)
-        canvas.paste(bg, (x, y))
-
-        # --- fit image inside cell (letterbox, no crop) ---
+        # --- center-crop: scale image to fill cell completely, then crop ---
         img_ratio = img.width / img.height
         cell_ratio = cell_w / cell_h
         if img_ratio > cell_ratio:
-            fit_w = cell_w
-            fit_h = round(cell_w / img_ratio)
+            # image is wider than cell → scale by height, crop sides
+            scale_h = cell_h
+            scale_w = round(cell_h * img_ratio)
         else:
-            fit_h = cell_h
-            fit_w = round(cell_h * img_ratio)
+            # image is taller than cell → scale by width, crop top/bottom
+            scale_w = cell_w
+            scale_h = round(cell_w / img_ratio)
 
-        img_resized = img.resize((fit_w, fit_h), Image.LANCZOS)
-        paste_x = x + (cell_w - fit_w) // 2
-        paste_y = y + (cell_h - fit_h) // 2
-        canvas.paste(img_resized, (paste_x, paste_y))
+        img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
+        crop_x = (scale_w - cell_w) // 2
+        crop_y = (scale_h - cell_h) // 2
+        img_cropped = img_scaled.crop((crop_x, crop_y, crop_x + cell_w, crop_y + cell_h))
+        canvas.paste(img_cropped, (x, y))
 
     # --- draw photo-count badge on first cell (top-right corner) ---
     if n > 1:
