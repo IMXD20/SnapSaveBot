@@ -14,22 +14,19 @@ from extractors.utils import url_to_io_file, url_to_disk_file, get_video_metadat
 # ---------------------------------------------------------------------------
 # Collage builder
 # ---------------------------------------------------------------------------
-def make_collage(image_urls: list[str], max_cell_size: int = 720) -> str:
+def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
     """
-    Download all images and stitch them into a beautiful grid collage.
+    Download all images and stitch them into a grid collage with variable-height
+    rows so that the least amount of each image is cropped.
 
-    Layout rules:
-    - 1 image  → 1×1
-    - 2 images → 1×2
-    - 3 images → 1×3
-    - 4 images → 2×2
-    - 5–6      → 2×3
-    - 7–9      → 3×3
-    - 10+      → ceil-sqrt × ceil-sqrt grid
+    Layout:
+    - Images are arranged into rows of `cols` columns.
+    - Each row's height = max(scaled height of images in that row) when each
+      image is scaled to fill the column width exactly.
+    - Images are then center-cropped only horizontally if they are wider than
+      the column slot — vertical content is never cropped.
 
-    Each image is fit inside a cell (no cropping) with a dark blurred
-    background filling the letterbox area.  A 4 px separator is drawn
-    between cells.
+    This gives a result similar to Telegram's native album layout.
 
     Returns the path to a JPEG temp file.  Caller must delete it.
     """
@@ -37,28 +34,22 @@ def make_collage(image_urls: list[str], max_cell_size: int = 720) -> str:
     if n == 0:
         raise ValueError("No images to make a collage from")
 
-    # --- determine grid dimensions ---
+    # --- determine number of columns ---
     if n == 1:
-        cols, rows = 1, 1
+        cols = 1
     elif n == 2:
-        cols, rows = 2, 1
-    elif n == 3:
-        cols, rows = 3, 1
-    elif n == 4:
-        cols, rows = 2, 2
-    elif n <= 6:
-        cols, rows = 3, 2
+        cols = 2
+    elif n <= 4:
+        cols = 2
     elif n <= 9:
-        cols, rows = 3, 3
+        cols = 3
     else:
         cols = math.ceil(math.sqrt(n))
-        rows = math.ceil(n / cols)
 
-    cell_w = max_cell_size
-    cell_h = max_cell_size
-    sep = 4
-    bg_color = (18, 18, 18)          # near-black
-    sep_color = (30, 30, 30)         # very dark separator
+    sep = 4                          # px between cells
+    bg_color = (15, 15, 15)
+
+    col_w = (canvas_width - sep * (cols - 1)) // cols  # width of each column slot
 
     # --- download all images in parallel ---
     def _fetch(url: str) -> Image.Image | None:
@@ -72,38 +63,50 @@ def make_collage(image_urls: list[str], max_cell_size: int = 720) -> str:
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(n, 8)) as pool:
         images = list(pool.map(_fetch, image_urls))
 
-    # filter out failed downloads but keep slot count stable for grid
-    images = [img if img is not None else Image.new("RGB", (cell_w, cell_h), bg_color)
+    # replace failed downloads with a placeholder
+    images = [img if img is not None else Image.new("RGB", (col_w, col_w), bg_color)
               for img in images]
 
-    # --- compose canvas ---
-    canvas_w = cols * cell_w + (cols - 1) * sep
-    canvas_h = rows * cell_h + (rows - 1) * sep
-    canvas = Image.new("RGB", (canvas_w, canvas_h), bg_color)
+    # --- split images into rows ---
+    rows_imgs = [images[i:i + cols] for i in range(0, n, cols)]
 
-    for idx, img in enumerate(images):
-        row = idx // cols
-        col = idx % cols
-        x = col * (cell_w + sep)
-        y = row * (cell_h + sep)
+    # --- calculate row heights ---
+    # Each image in a row is conceptually scaled to col_w wide;
+    # the row height = max of those scaled heights (most portrait image wins).
+    row_heights = []
+    for row in rows_imgs:
+        max_h = 0
+        for img in row:
+            scaled_h = round(col_w * img.height / img.width)
+            max_h = max(max_h, scaled_h)
+        row_heights.append(max_h)
 
-        # --- center-crop: scale image to fill cell completely, then crop ---
-        img_ratio = img.width / img.height
-        cell_ratio = cell_w / cell_h
-        if img_ratio > cell_ratio:
-            # image is wider than cell → scale by height, crop sides
-            scale_h = cell_h
-            scale_w = round(cell_h * img_ratio)
-        else:
-            # image is taller than cell → scale by width, crop top/bottom
-            scale_w = cell_w
-            scale_h = round(cell_w / img_ratio)
+    canvas_h = sum(row_heights) + sep * (len(rows_imgs) - 1)
+    canvas = Image.new("RGB", (canvas_width, canvas_h), bg_color)
 
-        img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
-        crop_x = (scale_w - cell_w) // 2
-        crop_y = (scale_h - cell_h) // 2
-        img_cropped = img_scaled.crop((crop_x, crop_y, crop_x + cell_w, crop_y + cell_h))
-        canvas.paste(img_cropped, (x, y))
+    y_offset = 0
+    for row_idx, (row, row_h) in enumerate(zip(rows_imgs, row_heights)):
+        x_offset = 0
+        for img in row:
+            # Scale image so its height exactly fills row_h
+            scale_h = row_h
+            scale_w = round(img.width * row_h / img.height)
+
+            img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
+
+            # Center-crop horizontally only if scaled width > col_w
+            if scale_w > col_w:
+                crop_x = (scale_w - col_w) // 2
+                img_final = img_scaled.crop((crop_x, 0, crop_x + col_w, scale_h))
+            else:
+                # image narrower than col_w (shouldn't normally happen) — pad sides
+                img_final = Image.new("RGB", (col_w, scale_h), bg_color)
+                img_final.paste(img_scaled, ((col_w - scale_w) // 2, 0))
+
+            canvas.paste(img_final, (x_offset, y_offset))
+            x_offset += col_w + sep
+
+        y_offset += row_h + sep
 
     # --- draw photo-count badge on first cell (top-right corner) ---
     if n > 1:
@@ -111,20 +114,21 @@ def make_collage(image_urls: list[str], max_cell_size: int = 720) -> str:
         draw = ImageDraw.Draw(canvas)
         pad = 8
         font_size = 26
-        # simple filled rectangle badge
-        bx1 = sep + cell_w - 70
-        by1 = sep + 10
-        bx2 = sep + cell_w - pad
-        by2 = sep + 10 + font_size + pad
-        draw.rounded_rectangle([bx1, by1, bx2, by2], radius=6, fill=(0, 0, 0, 200))
+        bx2 = col_w - pad
+        bx1 = bx2 - 62
+        by1 = pad
+        by2 = pad + font_size + pad
+        draw.rounded_rectangle([bx1, by1, bx2, by2], radius=6, fill=(0, 0, 0, 180))
         draw.text(((bx1 + bx2) / 2, (by1 + by2) / 2), badge_text,
                   fill=(255, 255, 255), anchor="mm")
 
     # --- save to temp file ---
     fd, path = tempfile.mkstemp(suffix=".jpg")
     os.close(fd)
-    canvas.save(path, "JPEG", quality=90, optimize=True)
+    canvas.save(path, "JPEG", quality=92, optimize=True)
     return path
+
+
 
 
 
