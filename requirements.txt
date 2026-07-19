@@ -1,6 +1,7 @@
 pyroblack
 tgcrypto
 requests
+pycryptodome
 yt-dlp
 fastapi
 uvicorn

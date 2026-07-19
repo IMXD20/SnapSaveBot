@@ -1,11 +1,10 @@
 import base64
 import hashlib
 import json
-import os
-import subprocess
-import tempfile
 import urllib.parse
 
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
 import requests
 
 
@@ -44,46 +43,12 @@ _BASE_HEADERS = {
 
 
 # ---------------------------------------------------------------------------
-# AES-256-CBC decrypt via OpenSSL subprocess (no external Python crypto deps)
+# AES-256-CBC decrypt using pycryptodome
 # ---------------------------------------------------------------------------
 def _aes_cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
-    """Decrypt AES-256-CBC using the system openssl binary."""
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as f:
-        f.write(ciphertext)
-        ct_path = f.name
-    out_path = ct_path + ".out"
-    try:
-        subprocess.run(
-            [
-                "openssl", "enc", "-aes-256-cbc", "-d",
-                "-K", key.hex(),
-                "-iv", iv.hex(),
-                "-in", ct_path,
-                "-out", out_path,
-                "-nopad",
-            ],
-            capture_output=True,
-            check=True,
-        )
-        with open(out_path, "rb") as f:
-            return f.read()
-    except subprocess.CalledProcessError:
-        return b""
-    finally:
-        for p in (ct_path, out_path):
-            try:
-                os.unlink(p)
-            except OSError:
-                pass
-
-
-def _pkcs7_unpad(data: bytes) -> bytes:
-    if not data:
-        return data
-    pad_len = data[-1]
-    if 1 <= pad_len <= 16 and all(b == pad_len for b in data[-pad_len:]):
-        return data[:-pad_len]
-    return data
+    """Decrypt AES-256-CBC and strip PKCS7 padding."""
+    cipher = AES.new(key, AES.MODE_CBC, iv)
+    return unpad(cipher.decrypt(ciphertext), AES.block_size)
 
 
 # ---------------------------------------------------------------------------
@@ -131,8 +96,7 @@ def _get_x_verify() -> str:
     cipher_data = base64.b64decode(p)
     iv, ciphertext = cipher_data[:16], cipher_data[16:]
 
-    decrypted_raw = _aes_cbc_decrypt(aes_key, iv, ciphertext)
-    decrypted = _pkcs7_unpad(decrypted_raw)
+    decrypted = _aes_cbc_decrypt(aes_key, iv, ciphertext)
     challenge = json.loads(decrypted.decode("utf-8"))
 
     _e = challenge.pop("_e")
