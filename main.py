@@ -168,7 +168,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
                     chosen_result.inline_message_id,
                     media=InputMediaPhoto(
                         media=collage_path,
-                        caption=None,
+                        caption=first_item.get("caption") or "",
                     ),
                 )
             finally:
