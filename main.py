@@ -1,25 +1,23 @@
 import os
 import re
 import time
+import asyncio
 import tempfile
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
     InlineQuery,
-    CallbackQuery,
     InlineQueryResultArticle,
     InputTextMessageContent,
     ChosenInlineResult,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
     InputMediaPhoto,
     InputMediaVideo,
 )
 
 from extractors.instagram import get_instagram_data
 from extractors.tiktok import get_tiktok_data
-from extractors.utils import get_video_metadata, url_to_io_file, url_to_disk_file
-from bot_utils import handle_media_download, download_as_ytdlp
+from extractors.utils import get_video_metadata, url_to_disk_file, cleanup_file
+from bot_utils import handle_media_download, download_as_ytdlp, make_collage
 
 # Rate limiting - track user requests
 rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
@@ -108,7 +106,7 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
     ], cache_time=0)
 
 
-inline_cache = {}  # {inline_message_id: {current_index: int, sendable: list}}
+
 
 @app.on_chosen_inline_result()
 async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlineResult):
@@ -153,30 +151,31 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
         first_item = results[0]
 
         if first_item["type"] == "image":
-            # Album logic
-            sendable = []
-            for i, item in enumerate(results):
-                if item["type"] == "image":
-                    caption: str = item.get("caption", "") + "\n\n📸 Photo {}/{}".format(i + 1, len(results))
-                    sendable.append(InputMediaPhoto(url_to_io_file(item["url"], "jpg"), caption=caption.strip()))
-
-            if not sendable:
+            # Build a collage from all photos and send it as a single image
+            image_urls = [item["url"] for item in results if item.get("type") == "image"]
+            if not image_urls:
                 await edit_error("❌ No images found.")
                 return
 
-            inline_cache[chosen_result.inline_message_id] = {
-                "current_index": 0,
-                "sendable": sendable
-            }
+            caption_text = (first_item.get("caption") or "").strip()
+            n = len(image_urls)
+            if n > 1:
+                caption_text = (caption_text + f"\n\n📸 {n} photos").strip()
 
-            await client.edit_inline_media(
-                chosen_result.inline_message_id,
-                media=sendable[0],
-                reply_markup=InlineKeyboardMarkup([[
-                    InlineKeyboardButton("◀️ Previous", callback_data=f"prev {chosen_result.inline_message_id}"),
-                    InlineKeyboardButton("Next ▶️", callback_data=f"next {chosen_result.inline_message_id}"),
-                ]]) if len(sendable) > 1 else None
+            loop = asyncio.get_event_loop()
+            collage_path = await loop.run_in_executor(
+                None, make_collage, image_urls
             )
+            try:
+                await client.edit_inline_media(
+                    chosen_result.inline_message_id,
+                    media=InputMediaPhoto(
+                        media=collage_path,
+                        caption=caption_text or None,
+                    ),
+                )
+            finally:
+                cleanup_file(collage_path)
         elif first_item["type"] == "video":
             video_path = url_to_disk_file(first_item["url"], "mp4")
 
@@ -220,36 +219,6 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
         await edit_error(f"❌ Something went wrong: {str(e)[:200]}")
 
 
-@app.on_callback_query(filters.regex(r"^(next|prev) (.+)$"))
-async def handle_pagination_callback(client: Client, callback_query: CallbackQuery):
-    action, inline_message_id = callback_query.data.split(" ", 1)
-
-    if inline_message_id not in inline_cache:
-        await callback_query.answer("❌ Session expired. Please try again.", show_alert=True)
-        return
-
-    cache_entry = inline_cache[inline_message_id]
-    current_index = cache_entry["current_index"]
-    sendable = cache_entry["sendable"]
-    total_items = len(sendable)
-
-    if action == "next":
-        new_index = (current_index + 1) % total_items
-    else:  # action == "prev"
-        new_index = (current_index - 1) % total_items
-
-    cache_entry["current_index"] = new_index
-
-    await client.edit_inline_media(
-        inline_message_id,
-        media=sendable[new_index],
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("◀️ Previous", callback_data=f"prev {inline_message_id}"),
-            InlineKeyboardButton("Next ▶️", callback_data=f"next {inline_message_id}")
-        ]])
-    )
-
-    await callback_query.answer()
 
 def check_rate_limit(user_id: int) -> bool:
     """Check if a user has exceeded their rate limit
