@@ -1,7 +1,7 @@
 import os
 import re
 import time
-import mimetypes
+import tempfile
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
@@ -14,11 +14,7 @@ from pyrogram.types import (
     InlineKeyboardButton,
     InputMediaPhoto,
     InputMediaVideo,
-    InputMedia,
 )
-
-# Monkey-patch to fix pyrogram bug: 'InputMediaVideo' object has no attribute 'guess_mime_type'
-InputMedia.guess_mime_type = lambda self, filename: mimetypes.guess_type(filename)[0]
 
 from extractors.instagram import get_instagram_data
 from extractors.tiktok import get_tiktok_data
@@ -183,24 +179,39 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             )
         elif first_item["type"] == "video":
             video_path = url_to_disk_file(first_item["url"], "mp4")
-            thumbnail_path, duration, width, height = get_video_metadata(video_path)
+
+            # Download thumbnail from URL when available; fall back to ffmpeg
+            thumb_url: str | None = first_item.get("thumbnail")
+            thumb_path: str | None = None
+            if thumb_url:
+                try:
+                    thumb_io = url_to_io_file(thumb_url, "jpg")
+                    fd, thumb_path = tempfile.mkstemp(suffix=".jpg")
+                    with os.fdopen(fd, "wb") as _f:
+                        _f.write(thumb_io.read())
+                except Exception:
+                    thumb_path = None
+
+            _, duration, width, height = get_video_metadata(video_path)
+            if thumb_path is None:
+                thumb_path, duration, width, height = get_video_metadata(video_path)
 
             try:
                 await client.edit_inline_media(
                     chosen_result.inline_message_id,
                     media=InputMediaVideo(
                         media=video_path,
-                        thumb=thumbnail_path,
+                        thumb=thumb_path,
                         duration=duration,
                         width=width,
                         height=height,
-                        caption=first_item.get("caption")
+                        caption=first_item.get("caption"),
                     )
                 )
             finally:
                 os.remove(video_path)
-                if thumbnail_path:
-                    os.remove(thumbnail_path)
+                if thumb_path and os.path.exists(thumb_path):
+                    os.remove(thumb_path)
         elif first_item["type"] == "ytdlp":
             await edit_error("❌ yt-dlp not supported in inline mode yet.")
 

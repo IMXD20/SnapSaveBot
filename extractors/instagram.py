@@ -1,7 +1,9 @@
-import re
-import requests
 import base64
 import json
+import re
+
+import requests
+
 from .utils import decode_x, extract_js_args
 
 
@@ -80,4 +82,3 @@ async def get_instagram_data(post_url: str) -> dict:
         })
 
     return {"results": formatted_results}
-
