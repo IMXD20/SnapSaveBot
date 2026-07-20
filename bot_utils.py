@@ -19,42 +19,61 @@ from extractors.utils import (
 # ---------------------------------------------------------------------------
 # Collage builder
 # ---------------------------------------------------------------------------
+def _clamp(val: float, min_val: float, max_val: float) -> float:
+    return max(min_val, min(max_val, val))
+
+
+def _get_layout(n: int) -> list[int]:
+    """
+    Determine the number of columns in each row for a collage of n images.
+    Returns a list of integers, where each integer is the number of columns in that row.
+    """
+    layouts = {
+        1: [1],
+        2: [2],
+        3: [1, 2],
+        4: [2, 2],
+        5: [2, 3],
+        6: [3, 3],
+        7: [3, 2, 2],
+        8: [3, 3, 2],
+        9: [3, 3, 3],
+        10: [2, 2, 3, 3],
+    }
+    if n in layouts:
+        return layouts[n]
+
+    # For larger n, dynamically partition the elements to avoid empty spaces.
+    # We prefer rows of 3 or 4 columns, and if needed, 2 columns.
+    if n % 3 == 0:
+        return [3] * (n // 3)
+    elif n % 3 == 1:
+        return [3] * ((n - 4) // 3) + [4]
+    else:  # n % 3 == 2
+        return [3] * ((n - 2) // 3) + [2]
+
+
 def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
     """
     Download all images and stitch them into a grid collage with variable-height
-    rows so that the least amount of each image is cropped.
+    rows and dynamic column widths preserving aspect ratio.
 
     Layout:
-    - Images are arranged into rows of `cols` columns.
-    - Each row's height = max(scaled height of images in that row) when each
-      image is scaled to fill the column width exactly.
-    - Images are then center-cropped only horizontally if they are wider than
-      the column slot — vertical content is never cropped.
+    - Images are arranged into rows based on the number of images.
+    - Each row's column slots are scaled based on the aspect ratios of the images
+      in that row so that every row perfectly spans the canvas width with
+      minimal to no cropping.
+    - The photo-count badge (1/n) on the first cell is removed.
 
-    This gives a result similar to Telegram's native album layout.
-
-    Returns the path to a JPEG temp file.  Caller must delete it.
+    Returns the path to a JPEG temp file. Caller must delete it.
     """
     n = len(image_urls)
     if n == 0:
         raise ValueError("No images to make a collage from")
 
-    # --- determine number of columns ---
-    if n == 1:
-        cols = 1
-    elif n == 2:
-        cols = 2
-    elif n <= 4:
-        cols = 2
-    elif n <= 9:
-        cols = 3
-    else:
-        cols = math.ceil(math.sqrt(n))
-
+    layout = _get_layout(n)
     sep = 4  # px between cells
     bg_color = (15, 15, 15)
-
-    col_w = (canvas_width - sep * (cols - 1)) // cols  # width of each column slot
 
     # --- download all images in parallel ---
     def _fetch(url: str) -> Image.Image | None:
@@ -70,68 +89,72 @@ def make_collage(image_urls: list[str], canvas_width: int = 1080) -> str:
 
     # replace failed downloads with a placeholder
     images = [
-        img if img is not None else Image.new("RGB", (col_w, col_w), bg_color)
+        img if img is not None else Image.new("RGB", (300, 300), bg_color)
         for img in images
     ]
 
     # --- split images into rows ---
-    rows_imgs = [images[i : i + cols] for i in range(0, n, cols)]
+    rows_imgs = []
+    idx = 0
+    for row_cols in layout:
+        rows_imgs.append(images[idx : idx + row_cols])
+        idx += row_cols
 
-    # --- calculate row heights ---
-    # Each image in a row is conceptually scaled to col_w wide;
-    # the row height = max of those scaled heights (most portrait image wins).
+    # --- calculate row heights and column widths ---
     row_heights = []
+    row_widths_list = []
     for row in rows_imgs:
-        max_h = 0
-        for img in row:
-            scaled_h = round(col_w * img.height / img.width)
-            max_h = max(max_h, scaled_h)
-        row_heights.append(max_h)
+        row_cols = len(row)
+        available_w = canvas_width - sep * (row_cols - 1)
+        
+        # Calculate aspect ratios of images in this row (clamped to avoid extreme distortion)
+        ratios = [_clamp(img.width / img.height, 0.5, 2.0) for img in row]
+        sum_ratios = sum(ratios)
+        
+        row_h = round(available_w / sum_ratios)
+        row_heights.append(row_h)
+        
+        # Widths of each cell in this row
+        widths = [round(row_h * r) for r in ratios]
+        diff = available_w - sum(widths)
+        if diff != 0 and widths:
+            widths[-1] += diff
+        row_widths_list.append(widths)
 
+    # --- create canvas ---
     canvas_h = sum(row_heights) + sep * (len(rows_imgs) - 1)
     canvas = Image.new("RGB", (canvas_width, canvas_h), bg_color)
 
+    # --- paste images ---
     y_offset = 0
-    for row_idx, (row, row_h) in enumerate(zip(rows_imgs, row_heights)):
+    for row_idx, (row, row_h, widths) in enumerate(zip(rows_imgs, row_heights, row_widths_list)):
         x_offset = 0
-        for img in row:
-            # Scale image so its height exactly fills row_h
-            scale_h = row_h
-            scale_w = round(img.width * row_h / img.height)
+        for i, img in enumerate(row):
+            target_w = widths[i]
+            target_h = row_h
 
-            img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
+            img_ratio = img.width / img.height
+            target_ratio = target_w / target_h
 
-            # Center-crop horizontally only if scaled width > col_w
-            if scale_w > col_w:
-                crop_x = (scale_w - col_w) // 2
-                img_final = img_scaled.crop((crop_x, 0, crop_x + col_w, scale_h))
+            if img_ratio > target_ratio:
+                # Scale by height, crop width
+                scale_h = target_h
+                scale_w = round(img.width * scale_h / img.height)
+                img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
+                crop_x = (scale_w - target_w) // 2
+                img_final = img_scaled.crop((crop_x, 0, crop_x + target_w, target_h))
             else:
-                # image narrower than col_w (shouldn't normally happen) — pad sides
-                img_final = Image.new("RGB", (col_w, scale_h), bg_color)
-                img_final.paste(img_scaled, ((col_w - scale_w) // 2, 0))
+                # Scale by width, crop height
+                scale_w = target_w
+                scale_h = round(img.height * scale_w / img.width)
+                img_scaled = img.resize((scale_w, scale_h), Image.LANCZOS)
+                crop_y = (scale_h - target_h) // 2
+                img_final = img_scaled.crop((0, crop_y, target_w, crop_y + target_h))
 
             canvas.paste(img_final, (x_offset, y_offset))
-            x_offset += col_w + sep
+            x_offset += target_w + sep
 
         y_offset += row_h + sep
-
-    # --- draw photo-count badge on first cell (top-right corner) ---
-    if n > 1:
-        badge_text = f"1/{n}"
-        draw = ImageDraw.Draw(canvas)
-        pad = 8
-        font_size = 26
-        bx2 = col_w - pad
-        bx1 = bx2 - 62
-        by1 = pad
-        by2 = pad + font_size + pad
-        draw.rounded_rectangle([bx1, by1, bx2, by2], radius=6, fill=(0, 0, 0, 180))
-        draw.text(
-            ((bx1 + bx2) / 2, (by1 + by2) / 2),
-            badge_text,
-            fill=(255, 255, 255),
-            anchor="mm",
-        )
 
     # --- save to temp file ---
     fd, path = tempfile.mkstemp(suffix=".jpg")
