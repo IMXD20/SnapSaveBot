@@ -116,7 +116,9 @@ def decode_x(
             segment = segment.replace(char, str(j))
         val = decode_string_x(segment, offset, 10)
         if val.isdigit():
-            decoded.append(chr(int(val) - shift))
+            code = int(val) - shift
+            if 0 <= code <= 0x10FFFF:
+                decoded.append(chr(code))
     return "".join(decoded)
 
 

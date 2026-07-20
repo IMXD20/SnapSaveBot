@@ -57,6 +57,9 @@ async def get_instagram_data(post_url: str) -> dict:
     if not result:
         return {"error": "❌ Failed to decode media info"}
 
+    if "Unable to connect to Instagram server" in result or "error_api_get_instagram" in result:
+        return {"error": "❌ Instagram is unreachable from the download server. The post may be private, deleted, or temporarily unavailable."}
+
     # <img src=\"https://d.rapidcdn.app/thumb?token=eyJ0...bniuI\" alt=\"Download Instagram SnapX\">
     thumbnail_match = re.search(
         r'src=\\"(.+?)\\" alt=\\"Download Instagram SnapX\\"', result
