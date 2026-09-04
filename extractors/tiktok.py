@@ -4,9 +4,11 @@ import hashlib
 import json
 import urllib.parse
 
+import httpx
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
-import requests
+
+from .utils import _req
 
 
 # ---------------------------------------------------------------------------
@@ -63,14 +65,11 @@ def _solve_challenge(challenge: dict) -> int:
 # ---------------------------------------------------------------------------
 # Token / X-Verify generation
 # ---------------------------------------------------------------------------
-def _get_x_verify() -> str:
-    resp = requests.post(
-        "https://snaptik.app/api/token",
-        headers=_BASE_HEADERS,
-        data="{}",
-        timeout=20,
-    )
-    resp.raise_for_status()
+async def _get_x_verify() -> str:
+    async with httpx.AsyncClient(headers=_BASE_HEADERS) as client:
+        resp = await _req(
+            client, "POST", "https://snaptik.app/api/token", content=b"{}", timeout=20
+        )
     token_data = resp.json()
 
     token_id: str = token_data["id"]
@@ -91,16 +90,16 @@ def _get_x_verify() -> str:
 
 
 # ---------------------------------------------------------------------------
-# yt-dlp helpers (unchanged from original)
+# yt-dlp helpers
 # ---------------------------------------------------------------------------
-def __is_ytdlp(post_url: str) -> bool:
+async def __is_ytdlp(post_url: str) -> bool:
     """Determine if the URL resolves to a direct /video/ path (needs yt-dlp)."""
     try:
-        loc = requests.head(post_url, timeout=10, allow_redirects=False).headers.get(
-            "location", ""
-        )
-        return len(loc.split("/")) > 4 and loc.split("/")[4] == "video"
-    except requests.RequestException:
+        async with httpx.AsyncClient() as client:
+            r = await client.head(post_url, timeout=10, follow_redirects=False)
+            loc = r.headers.get("location", "")
+            return len(loc.split("/")) > 4 and loc.split("/")[4] == "video"
+    except httpx.HTTPError:
         pass
     return False
 
@@ -120,13 +119,13 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
         {"results": [...]}   on success
         {"error": "..."}     on failure
     """
-    is_ytdlp_url = await asyncio.to_thread(__is_ytdlp, post_url)
+    is_ytdlp_url = await __is_ytdlp(post_url)
     if is_ytdlp_url and hq_video:
         return {"results": [{"type": "ytdlp", "url": post_url}]}
 
     # --- Step 1: obtain X-Verify token ---
     try:
-        x_verify = await asyncio.to_thread(_get_x_verify)
+        x_verify = await _get_x_verify()
     except Exception as e:
         return {"error": f"❌ Failed to retrieve token from SnapTik: {str(e)[:120]}"}
 
@@ -141,12 +140,12 @@ async def get_tiktok_data(post_url: str, hq_video: bool = True) -> dict:
     )
 
     try:
-        resp = await asyncio.to_thread(
-            requests.get, extract_url, headers=extract_headers, timeout=30
-        )
-        resp.raise_for_status()
+        async with httpx.AsyncClient() as client:
+            resp = await _req(
+                client, "GET", extract_url, headers=extract_headers, timeout=30
+            )
         data = resp.json()
-    except requests.RequestException as e:
+    except httpx.HTTPError as e:
         return {"error": f"❌ Network error: {str(e)[:100]}"}
 
     if not data.get("success"):

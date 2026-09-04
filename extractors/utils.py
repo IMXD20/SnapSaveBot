@@ -3,12 +3,18 @@ import io
 import re
 import uuid
 import json
+import time
+import asyncio
 import tempfile
-import requests
+import httpx
 import subprocess
 
 # Character set for base conversion
 CHARS_X = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
+
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+}
 
 
 def generate_random_filename(ext: str) -> str:
@@ -16,15 +22,32 @@ def generate_random_filename(ext: str) -> str:
     return f"{uuid.uuid4().hex}.{ext}"
 
 
-def download_content(url: str) -> bytes:
-    """Download content from a URL and return bytes."""
+async def _req(client, method, url, *, retries=3, sleep=1, **kw):
+    for attempt in range(1, retries + 1):
+        try:
+            r = await client.request(method, url, **kw)
+            r.raise_for_status()
+            return r
+        except httpx.HTTPError as e:
+            if attempt == retries:
+                raise
+            print(f"Retry {attempt}/{retries}: {e}")
+            await asyncio.sleep(sleep)
+
+
+def download_content(url: str, *, retries: int = 3, sleep: float = 1) -> bytes:
+    """Download content from a URL and return bytes. Retries on network errors."""
     print(f"Downloading: {url}")
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-    }
-    response = requests.get(url, headers=headers, timeout=30)
-    response.raise_for_status()
-    return response.content
+    for attempt in range(1, retries + 1):
+        try:
+            r = httpx.get(url, headers=_HEADERS, timeout=30, follow_redirects=True)
+            r.raise_for_status()
+            return r.content
+        except httpx.HTTPError as e:
+            if attempt == retries:
+                raise
+            print(f"Retry {attempt}/{retries} after error: {e}")
+            time.sleep(sleep)
 
 
 def url_to_io_file(url: str, ext: str) -> io.BytesIO:

@@ -1,11 +1,10 @@
-import asyncio
 import base64
 import json
 import re
 
-import requests
+import httpx
 
-from .utils import decode_x, extract_js_args
+from .utils import decode_x, extract_js_args, _req
 
 
 async def get_instagram_data(post_url: str) -> dict:
@@ -21,19 +20,18 @@ async def get_instagram_data(post_url: str) -> dict:
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     }
 
-    form_data = {"url": post_url}
-
     try:
-        response = await asyncio.to_thread(
-            requests.post,
-            "https://snapsave.app/action.php?lang=en",
-            data=form_data,
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-
-    except requests.RequestException as e:
+        async with httpx.AsyncClient() as client:
+            response = await _req(
+                client,
+                "POST",
+                "https://snapsave.app/action.php?lang=en",
+                data={"url": post_url},
+                headers=headers,
+                timeout=30,
+                follow_redirects=True,
+            )
+    except httpx.HTTPError as e:
         return {"error": f"❌ Network error: {str(e)[:100]}"}
 
     encoded_string, base, alphabet, shift, offset, length = extract_js_args(

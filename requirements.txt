@@ -1,6 +1,6 @@
 pyroblack
 tgcrypto
-requests
+httpx
 pycryptodome
 yt-dlp
 fastapi
