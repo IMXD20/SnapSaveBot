@@ -1,6 +1,5 @@
 import os
 import io
-import re
 import uuid
 import json
 import time
@@ -8,9 +7,6 @@ import asyncio
 import tempfile
 import httpx
 import subprocess
-
-# Character set for base conversion
-CHARS_X = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
 
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
@@ -63,7 +59,8 @@ def url_to_disk_file(url: str, ext: str) -> str:
     return filepath
 
 
-def get_video_metadata(video_path: str):
+def get_video_metadata(video_path: str, make_thumb: bool = True):
+    """Return (thumb_path, duration, width, height). ffmpeg frame grab is optional."""
     try:
         cmd = [
             "ffprobe",
@@ -87,6 +84,9 @@ def get_video_metadata(video_path: str):
         duration = float(data["format"].get("duration", 0))
         width = int(video_stream.get("width", 0))
         height = int(video_stream.get("height", 0))
+
+        if not make_thumb:
+            return None, int(duration), width, height
 
         thumbnail_full_path = os.path.join(
             tempfile.gettempdir(), generate_random_filename("jpg")
@@ -114,52 +114,3 @@ def cleanup_file(filepath: str):
             os.remove(filepath)
     except OSError:
         pass
-
-
-def decode_string_x(d: str, e: int, f: int) -> str:
-    base_chars, target_chars = CHARS_X[:e], CHARS_X[:f]
-    val = sum(
-        base_chars.find(c) * (e**i)
-        for i, c in enumerate(d[::-1])
-        if base_chars.find(c) != -1
-    )
-    res = ""
-    while val > 0:
-        res = target_chars[val % f] + res
-        val //= f
-    return res or "0"
-
-
-def decode_x(
-    encoded_string: str, base: int, alphabet: str, shift: int, offset: int, length: int
-) -> str:
-    decoded = []
-    for segment in encoded_string.split(alphabet[offset]):
-        for j, char in enumerate(alphabet):
-            segment = segment.replace(char, str(j))
-        val = decode_string_x(segment, offset, 10)
-        if val.isdigit():
-            code = int(val) - shift
-            if 0 <= code <= 0x10FFFF:
-                decoded.append(chr(code))
-    return "".join(decoded)
-
-
-def extract_js_args(input_text: str):
-    m = re.search(
-        r'decodeURIComponent\(escape\(r\)\)\}\("([^"]*)",(\d+),"([^"]*)",(\d+),(\d+),(\d+)\)',
-        input_text,
-    )
-    if m:
-        try:
-            return (
-                m.group(1),
-                int(m.group(2)),
-                m.group(3),
-                int(m.group(4)),
-                int(m.group(5)),
-                int(m.group(6)),
-            )
-        except ValueError:
-            pass
-    return None, None, None, None, None, None

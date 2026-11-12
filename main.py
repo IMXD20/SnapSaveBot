@@ -1,34 +1,17 @@
-import os
 import re
 import time
-import asyncio
-import tempfile
 from pyrogram import Client, filters
-from pyrogram.types import (
-    Message,
-    InlineQuery,
-    InlineQueryResultArticle,
-    InputTextMessageContent,
-    ChosenInlineResult,
-    InputMediaPhoto,
-    InputMediaVideo,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
-)
+from pyrogram.types import Message
 
-from extractors.instagram import get_instagram_data
-from extractors.tiktok import get_tiktok_data
-from extractors.utils import (
-    get_video_metadata,
-    url_to_disk_file,
-    cleanup_file,
-    url_to_io_file,
-)
-from bot_utils import handle_media_download, download_as_ytdlp, make_collage
+from extractors.onegrab import get_media_data
+from extractors.tiktok import is_slideshow
+from bot_utils import handle_media_download, download_as_ytdlp
 
-# Rate limiting - track user requests
-rate_limit_dict = {}  # {user_id: [(timestamp1), (timestamp2), ...]}
+rate_limit_dict: dict[int, list[float]] = {}
 MAX_REQUESTS_PER_MINUTE = 6
+MAX_TRACKED_USERS = 500
+
+URL_REGEX = r"https?://[^\s]*(?:instagram\.com|tiktok\.com)/[^\s]+"
 
 app = Client(
     "my_bot",
@@ -38,9 +21,9 @@ app = Client(
 )
 
 
-@app.on_message(filters.regex(r"instagram\.com/") & filters.text & filters.private)
-async def handle_instagram_url(client: Client, message: Message):
-    """Handle any message containing Instagram URLs"""
+@app.on_message(filters.regex(URL_REGEX) & filters.text & filters.private)
+async def handle_url(client: Client, message: Message):
+    """Download media from any Instagram or TikTok URL."""
     if not check_rate_limit(message.from_user.id):
         await message.reply(
             "⏰ Rate limit exceeded. Please wait a minute before sending more requests.",
@@ -48,209 +31,48 @@ async def handle_instagram_url(client: Client, message: Message):
         )
         return
 
-    instagram_urls = re.findall(
-        r"https?://(?:www\.)?instagram\.com/[^\s]+", message.text
-    )
-
-    if instagram_urls:
-        data = await get_instagram_data(instagram_urls[0])
-        if "error" in data:
-            await message.reply(data["error"], quote=True)
-        else:
-            await handle_media_download(client, message, data["results"])
-
-
-@app.on_message(filters.regex(r"tiktok\.com/") & filters.text & filters.private)
-async def handle_tiktok_url(client: Client, message: Message):
-    """Handle any message containing TikTok URLs"""
-    if not check_rate_limit(message.from_user.id):
-        await message.reply(
-            "⏰ Rate limit exceeded. Please wait a minute before sending more requests.",
-            quote=True,
-        )
+    urls = re.findall(URL_REGEX, message.text)
+    if not urls:
         return
 
-    tiktok_urls = re.findall(r"https?://.+?tiktok\.com/[^\s]+", message.text)
+    url = urls[0]
 
-    if tiktok_urls:
-        data = await get_tiktok_data(tiktok_urls[0])
-        if "error" in data:
-            await message.reply(data["error"], quote=True)
+    # TikTok videos: yt-dlp. TikTok albums and all Instagram: onegrab API.
+    if "tiktok.com/" in url and not await is_slideshow(url):
+        if await download_as_ytdlp(client, message, url):
             return
+        # yt-dlp failed — fall through and let the API try
 
-        results = data["results"]
-        status = await message.reply_text(
-            f"⏳ Downloading via {'yt-dlp' if results and results[0]['type'] == 'ytdlp' else 'snaptik'}...",
-            quote=True,
-        )
-
-        if results and results[0]["type"] == "ytdlp":
-            await download_as_ytdlp(client, message, results[0]["url"])
-        else:
-            await handle_media_download(client, message, results)
+    status = await message.reply_text("⏳ Downloading...", quote=True)
+    try:
+        data = await get_media_data(url)
+    finally:
         await status.delete()
 
-
-@app.on_inline_query()
-async def handle_inline_query(client: Client, inline_query: InlineQuery):
-    query = inline_query.query.strip()
-    platform = (
-        "Instagram"
-        if "instagram.com/" in query
-        else ("TikTok" if "tiktok.com/" in query else None)
-    )
-    if not platform:
+    if "error" in data:
+        await message.reply(data["error"], quote=True)
         return
 
-    await inline_query.answer(
-        [
-            InlineQueryResultArticle(
-                title=f"⏳ Processing {platform}...",
-                input_message_content=InputTextMessageContent(
-                    "Processing your request..."
-                ),
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("•••", callback_data="placeholder")]]
-                ),
-            )
-        ],
-        cache_time=0,
-    )
-
-
-@app.on_chosen_inline_result()
-async def handle_chosen_inline_result(
-    client: Client, chosen_result: ChosenInlineResult
-):
-    query = chosen_result.query.strip()
-
-    async def edit_error(text: str):
-        """Helper to edit the inline message to show an error."""
-        try:
-            await client.edit_inline_text(
-                chosen_result.inline_message_id,
-                text=text,
-                reply_markup=None,
-            )
-        except Exception:
-            pass  # Best-effort; don't raise if the edit itself fails
-
-    try:
-        # Determine platform
-        is_instagram = re.search(r"instagram\.com/", query)
-        is_tiktok = re.search(r"tiktok\.com/", query)
-
-        if is_instagram:
-            data = await get_instagram_data(query)
-        elif is_tiktok:
-            data = await get_tiktok_data(query, hq_video=False)
-        else:
-            await edit_error("❌ Please provide a valid Instagram or TikTok URL.")
-            return
-
-        if "error" in data:
-            await edit_error(data["error"])
-            return
-
-        results = data["results"]
-        if not results:
-            await edit_error("❌ No media found.")
-            return
-
-        # Check if it's an album (multiple images) or single video
-        # Based on new structure: list of dicts with type='image' or 'video'
-
-        first_item = results[0]
-
-        if first_item["type"] == "image":
-            # Build a collage from all photos and send it as a single image
-            image_urls = [
-                item["url"] for item in results if item.get("type") == "image"
-            ]
-            if not image_urls:
-                await edit_error("❌ No images found.")
-                return
-
-            loop = asyncio.get_event_loop()
-            collage_path = await loop.run_in_executor(None, make_collage, image_urls)
-            try:
-                await client.edit_inline_media(
-                    chosen_result.inline_message_id,
-                    media=InputMediaPhoto(
-                        media=collage_path,
-                        caption=first_item.get("caption") or "",
-                    ),
-                )
-            finally:
-                cleanup_file(collage_path)
-        elif first_item["type"] == "video":
-            video_path = await asyncio.to_thread(
-                url_to_disk_file, first_item["url"], "mp4"
-            )
-
-            # Download thumbnail from URL when available; fall back to ffmpeg
-            thumb_url: str | None = first_item.get("thumbnail")
-            thumb_path: str | None = None
-            if thumb_url:
-                try:
-                    thumb_io = await asyncio.to_thread(url_to_io_file, thumb_url, "jpg")
-                    fd, thumb_path = tempfile.mkstemp(suffix=".jpg")
-                    with os.fdopen(fd, "wb") as _f:
-                        _f.write(thumb_io.read())
-                except Exception:
-                    thumb_path = None
-
-            _, duration, width, height = await asyncio.to_thread(
-                get_video_metadata, video_path
-            )
-            if thumb_path is None:
-                thumb_path, duration, width, height = await asyncio.to_thread(
-                    get_video_metadata, video_path
-                )
-
-            try:
-                await client.edit_inline_media(
-                    chosen_result.inline_message_id,
-                    media=InputMediaVideo(
-                        media=video_path,
-                        thumb=thumb_path,
-                        duration=duration,
-                        width=width,
-                        height=height,
-                        caption=first_item.get("caption"),
-                    ),
-                )
-            finally:
-                os.remove(video_path)
-                if thumb_path and os.path.exists(thumb_path):
-                    os.remove(thumb_path)
-        elif first_item["type"] == "ytdlp":
-            await edit_error("❌ yt-dlp not supported in inline mode yet.")
-
-    except Exception as e:
-        # Catch-all: any unhandled error edits the message instead of freezing it
-        await edit_error(f"❌ Something went wrong: {str(e)[:200]}")
+    await handle_media_download(client, message, data["results"])
 
 
 def check_rate_limit(user_id: int) -> bool:
-    """Check if a user has exceeded their rate limit
-    Returns True if user is allowed to make a request, False otherwise"""
-    current_time = time.time()
+    """True if this request is within the per-user limit."""
+    now = time.time()
+    recent = [t for t in rate_limit_dict.get(user_id, []) if t > now - 60]
 
-    if user_id not in rate_limit_dict:
-        rate_limit_dict[user_id] = [current_time]
-        return True
+    if len(recent) >= MAX_REQUESTS_PER_MINUTE:
+        rate_limit_dict[user_id] = recent
+        return False
 
-    # Filter out timestamps older than 1 minute
-    recent_requests = [t for t in rate_limit_dict[user_id] if t > current_time - 60]
-    rate_limit_dict[user_id] = recent_requests
+    rate_limit_dict[user_id] = recent + [now]
 
-    # Check if user is within limits
-    if len(recent_requests) < MAX_REQUESTS_PER_MINUTE:
-        rate_limit_dict[user_id].append(current_time)
-        return True
+    # Drop idle users so the dict cannot grow without bound.
+    if len(rate_limit_dict) > MAX_TRACKED_USERS:
+        for uid in [u for u, ts in rate_limit_dict.items() if ts[-1] < now - 60]:
+            del rate_limit_dict[uid]
 
-    return False
+    return True
 
 
 if __name__ == "__main__":

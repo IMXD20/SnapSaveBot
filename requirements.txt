@@ -1,8 +1,4 @@
 pyroblack
 tgcrypto
 httpx
-pycryptodome
 yt-dlp
-fastapi
-uvicorn
-Pillow
