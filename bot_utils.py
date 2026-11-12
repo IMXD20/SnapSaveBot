@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import asyncio
 import tempfile
 from pyrogram import Client
@@ -12,6 +13,34 @@ from extractors.utils import (
 )
 
 ALBUM_LIMIT = 10
+CAPTION_LIMIT = 1024  # Telegram hard limit for media captions
+
+
+def _read_ytdlp_caption(work_dir: str, video_path: str | None = None) -> str | None:
+    """Build a caption from the .info.json yt-dlp wrote next to the video."""
+    # Prefer the sidecar that matches the downloaded file; fall back to any.
+    candidates = []
+    if video_path:
+        candidates.append(os.path.splitext(video_path)[0] + ".info.json")
+    candidates += [
+        os.path.join(work_dir, n) for n in sorted(os.listdir(work_dir)) if n.endswith(".info.json")
+    ]
+
+    for path in candidates:
+        try:
+            with open(path, encoding="utf-8") as f:
+                info = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+
+        text = (info.get("description") or info.get("title") or "").strip()
+        if not text:
+            return None
+
+        if len(text) > CAPTION_LIMIT:
+            text = text[: CAPTION_LIMIT - 1].rstrip() + "…"
+        return text
+    return None
 
 
 def _get_thumb(media: dict) -> str | None:
@@ -95,6 +124,7 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str) -> 
             "yt_dlp",
             "--no-warnings",
             "--no-playlist",
+            "--write-info-json",
             "-o",
             os.path.join(work_dir, "%(id)s.%(ext)s"),
             post_url,
@@ -113,6 +143,7 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str) -> 
             return False
 
         video_path = os.path.join(work_dir, files[0])
+        caption = await asyncio.to_thread(_read_ytdlp_caption, work_dir, video_path)
         thumb_path, duration, width, height = await asyncio.to_thread(
             get_video_metadata, video_path
         )
@@ -123,6 +154,7 @@ async def download_as_ytdlp(client: Client, message: Message, post_url: str) -> 
             duration=duration,
             width=width,
             height=height,
+            caption=caption,
             quote=True,
         )
         return True
