@@ -5,7 +5,6 @@ import logging
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
-    CallbackQuery,
     InlineQuery,
     ChosenInlineResult,
     InlineQueryResultArticle,
@@ -38,11 +37,11 @@ URL_REGEX = r"https?://[^\s]*(?:instagram\.com|tiktok\.com)/[^\s]+"
 rate_limit_dict: dict[int, list[float]] = {}
 
 # Telegram only returns inline_message_id for results that carry an inline
-# keyboard; the placeholder needs one, and the empty one strips it afterwards.
-PLACEHOLDER_KEYBOARD = InlineKeyboardMarkup(
-    [[InlineKeyboardButton("⏳ Downloading…", callback_data="inline_placeholder")]]
-)
-EMPTY_KEYBOARD = InlineKeyboardMarkup([])
+# keyboard. An empty markup is rejected (REPLY_MARKUP_INVALID), so the button
+# is a link to the source post and simply stays on the finished message.
+def placeholder_keyboard(url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🔗 Open post", url=url)]])
+
 
 app = Client(
     "my_bot",
@@ -140,20 +139,12 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
                 title=f"⬇️ Download {platform} media",
                 description=url,
                 input_message_content=InputTextMessageContent("⏳ Downloading…"),
-                # Telegram only hands out inline_message_id when the chosen
-                # result carries an inline keyboard, so this is mandatory.
-                reply_markup=PLACEHOLDER_KEYBOARD,
+                reply_markup=placeholder_keyboard(url),
             )
         ],
         cache_time=0,
         is_personal=True,
     )
-
-
-@app.on_callback_query(filters.regex("^inline_placeholder$"))
-async def handle_placeholder_click(client: Client, query: CallbackQuery):
-    """Swallow taps on the transient placeholder button."""
-    await query.answer("⏳ Downloading…")
 
 
 @app.on_chosen_inline_result()
@@ -169,9 +160,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
 
     async def edit_text(text: str) -> None:
         try:
-            await client.edit_inline_text(
-                message_id, text=text, reply_markup=EMPTY_KEYBOARD
-            )
+            await client.edit_inline_text(message_id, text=text)
         except Exception as e:
             log.warning("inline edit_text failed: %s", str(e)[:120])
 
@@ -210,10 +199,9 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             temp_files += files
             media = InputMediaPhoto(path, caption=caption)
 
-        # Empty keyboard removes the placeholder button.
-        await client.edit_inline_media(
-            message_id, media=media, reply_markup=EMPTY_KEYBOARD
-        )
+        # reply_markup is left untouched: an empty inline keyboard is rejected
+        # with REPLY_MARKUP_INVALID, so the "Open post" button stays.
+        await client.edit_inline_media(message_id, media=media)
     except Exception as e:
         log.exception("inline failed user=%s url=%s", user_id, url)
         await edit_text(f"❌ Something went wrong: {str(e)[:150]}")
