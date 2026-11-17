@@ -1,12 +1,27 @@
 FROM python:3.13-alpine
 
-WORKDIR /app
-COPY . .
+# Unbuffered stdout so log lines appear immediately in `docker logs`.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN apk add --no-cache --virtual .build-deps gcc musl-dev python3-dev libffi-dev \
-    && pip install --no-cache-dir -r requirements.txt \
+WORKDIR /app
+
+# Runtime deps: ffmpeg ships ffprobe too; libjpeg/zlib give Pillow its JPEG
+# encoder when no musllinux wheel is available.
+RUN apk add --no-cache ffmpeg libjpeg-turbo zlib \
+    && adduser -D -u 10001 bot
+
+# Dependencies first, code second: source edits no longer bust the pip layer.
+COPY requirements.txt .
+RUN apk add --no-cache --virtual .build-deps \
+        gcc musl-dev python3-dev libffi-dev libjpeg-turbo-dev zlib-dev \
+    && pip install -r requirements.txt \
     && apk del .build-deps
 
-RUN apk add --no-cache ffmpeg
+COPY --chown=bot:bot . .
+
+USER bot
 
 CMD ["python", "main.py"]
