@@ -5,10 +5,13 @@ import logging
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message,
+    CallbackQuery,
     InlineQuery,
     ChosenInlineResult,
     InlineQueryResultArticle,
     InputTextMessageContent,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
     InputMediaPhoto,
     InputMediaVideo,
 )
@@ -33,6 +36,13 @@ MAX_TRACKED_USERS = 500
 URL_REGEX = r"https?://[^\s]*(?:instagram\.com|tiktok\.com)/[^\s]+"
 
 rate_limit_dict: dict[int, list[float]] = {}
+
+# Telegram only returns inline_message_id for results that carry an inline
+# keyboard; the placeholder needs one, and the empty one strips it afterwards.
+PLACEHOLDER_KEYBOARD = InlineKeyboardMarkup(
+    [[InlineKeyboardButton("⏳ Downloading…", callback_data="inline_placeholder")]]
+)
+EMPTY_KEYBOARD = InlineKeyboardMarkup([])
 
 app = Client(
     "my_bot",
@@ -129,14 +139,21 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
             InlineQueryResultArticle(
                 title=f"⬇️ Download {platform} media",
                 description=url,
-                input_message_content=InputTextMessageContent(
-                    "⏳ Downloading…"
-                ),
+                input_message_content=InputTextMessageContent("⏳ Downloading…"),
+                # Telegram only hands out inline_message_id when the chosen
+                # result carries an inline keyboard, so this is mandatory.
+                reply_markup=PLACEHOLDER_KEYBOARD,
             )
         ],
         cache_time=0,
         is_personal=True,
     )
+
+
+@app.on_callback_query(filters.regex("^inline_placeholder$"))
+async def handle_placeholder_click(client: Client, query: CallbackQuery):
+    """Swallow taps on the transient placeholder button."""
+    await query.answer("⏳ Downloading…")
 
 
 @app.on_chosen_inline_result()
@@ -146,9 +163,15 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
     user_id = chosen_result.from_user.id
     url = first_url(chosen_result.query)
 
+    if not message_id:
+        log.warning("inline no message_id user=%s url=%s", user_id, url)
+        return
+
     async def edit_text(text: str) -> None:
         try:
-            await client.edit_inline_text(message_id, text=text)
+            await client.edit_inline_text(
+                message_id, text=text, reply_markup=EMPTY_KEYBOARD
+            )
         except Exception as e:
             log.warning("inline edit_text failed: %s", str(e)[:120])
 
@@ -187,7 +210,10 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             temp_files += files
             media = InputMediaPhoto(path, caption=caption)
 
-        await client.edit_inline_media(message_id, media=media)
+        # Empty keyboard removes the placeholder button.
+        await client.edit_inline_media(
+            message_id, media=media, reply_markup=EMPTY_KEYBOARD
+        )
     except Exception as e:
         log.exception("inline failed user=%s url=%s", user_id, url)
         await edit_text(f"❌ Something went wrong: {str(e)[:150]}")
