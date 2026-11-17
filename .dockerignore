@@ -1,0 +1,10 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+*.session
+*.session-journal
+.workbuddy-ai
+research
+Dockerfile
+.dockerignore

@@ -4,9 +4,12 @@ import uuid
 import json
 import time
 import asyncio
+import logging
 import tempfile
 import httpx
 import subprocess
+
+log = logging.getLogger("snapsave.extractors")
 
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
@@ -27,13 +30,13 @@ async def _req(client, method, url, *, retries=3, sleep=1, **kw):
         except httpx.HTTPError as e:
             if attempt == retries:
                 raise
-            print(f"Retry {attempt}/{retries}: {e}")
+            log.warning("request retry %d/%d: %s", attempt, retries, e)
             await asyncio.sleep(sleep)
 
 
 def download_content(url: str, *, retries: int = 3, sleep: float = 1) -> bytes:
     """Download content from a URL and return bytes. Retries on network errors."""
-    print(f"Downloading: {url}")
+    log.debug("downloading %s", url)
     for attempt in range(1, retries + 1):
         try:
             r = httpx.get(url, headers=_HEADERS, timeout=30, follow_redirects=True)
@@ -42,7 +45,7 @@ def download_content(url: str, *, retries: int = 3, sleep: float = 1) -> bytes:
         except httpx.HTTPError as e:
             if attempt == retries:
                 raise
-            print(f"Retry {attempt}/{retries} after error: {e}")
+            log.warning("download retry %d/%d: %s", attempt, retries, e)
             time.sleep(sleep)
 
 
