@@ -16,7 +16,7 @@ from pyrogram.types import (
 )
 
 from log_config import setup_logging
-from extractors.onegrab import get_media_data
+from extractors.media import get_media_data
 from extractors.tiktok import is_slideshow
 from extractors.utils import cleanup_file
 from bot_utils import (
