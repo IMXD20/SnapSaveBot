@@ -22,7 +22,7 @@ from extractors.utils import (
 log = logging.getLogger("snapsave.bot_utils")
 
 ALBUM_LIMIT = 10
-CAPTION_LIMIT = 1024  # Telegram hard limit for media captions
+CAPTION_LIMIT = 40
 
 
 # ---------------------------------------------------------------------------

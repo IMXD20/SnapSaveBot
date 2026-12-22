@@ -7,12 +7,11 @@ from .utils import _req
 API_ENDPOINT = "https://api.onegrab.fun/api/snap"
 API_KEY = os.getenv("ONEGRAB_API_KEY", "LAWDELASSAN")
 
-# Telegram caption hard limit is 1024 characters.
-MAX_CAPTION_LEN = 1000
+MAX_CAPTION_LEN = 40
 
 
 def _clean_caption(title) -> str | None:
-    """Title doubles as the caption; keep it within Telegram's limit."""
+    """Title doubles as the caption; limit it to 40 characters."""
     if not isinstance(title, str):
         return None
     text = title.strip()
