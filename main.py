@@ -55,10 +55,11 @@ app = Client(
 )
 
 
-async def edit_inline_slideshow(message_id: str, results: list[dict], caption: str, url: str) -> None:
+async def edit_inline_slideshow(message_id: str, results: list[dict], caption: str, url: str, user_id: int) -> None:
     """Upload photos without sending them, then edit the inline message."""
     token = app.bot_token
     blocks = []
+    peer = await app.resolve_peer(user_id)
     async with httpx.AsyncClient(timeout=120) as http:
         for item in results:
             if item.get("type") != "image":
@@ -71,7 +72,7 @@ async def edit_inline_slideshow(message_id: str, results: list[dict], caption: s
                 if not uploaded:
                     raise RuntimeError("Telegram photo upload failed")
                 media = await app.invoke(raw.functions.messages.UploadMedia(
-                    peer=raw.types.InputPeerEmpty(),
+                    peer=peer,
                     media=raw.types.InputMediaUploadedPhoto(file=uploaded),
                 ))
                 photo = Photo._parse(app, media.photo)
@@ -226,7 +227,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
         caption = first.get("caption") or ""
 
         if first["type"] == "image" and sum(m.get("type") == "image" for m in results) > 1:
-            await edit_inline_slideshow(message_id, results, caption, url)
+            await edit_inline_slideshow(message_id, results, caption, url, user_id)
             return
 
         if first["type"] == "video":
