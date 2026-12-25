@@ -2,3 +2,4 @@ pyroblack
 tgcrypto
 httpx
 yt-dlp
+python-dotenv

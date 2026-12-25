@@ -4,6 +4,7 @@ import time
 import logging
 import asyncio
 import httpx
+from dotenv import load_dotenv
 
 from pyrogram import Client, filters, raw
 from pyrogram.types import (
@@ -32,6 +33,7 @@ from bot_utils import (
 from extractors.utils import url_to_disk_file
 
 setup_logging()
+load_dotenv()
 log = logging.getLogger("snapsave")
 
 MAX_REQUESTS_PER_MINUTE = 6
@@ -57,9 +59,9 @@ def required_env(name: str) -> str:
 
 app = Client(
     "my_bot",
-    api_id=int(required_env("TELEGRAM_API_ID")),
-    api_hash=required_env("TELEGRAM_API_HASH"),
-    bot_token=required_env("TELEGRAM_BOT_TOKEN"),
+    api_id=int(required_env("API_ID")),
+    api_hash=required_env("API_HASH"),
+    bot_token=required_env("BOT_TOKEN"),
 )
 
 
