@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import main
@@ -25,18 +26,17 @@ class SlideshowTests(unittest.IsolatedAsyncioTestCase):
             return path
 
         http = AsyncMock()
-        http.post.side_effect = [
-            Response({"ok": True, "result": {"photo": [{"file_id": "one"}], "message_id": 1}}),
-            Response({"ok": True}),
-            Response({"ok": True, "result": {"photo": [{"file_id": "two"}], "message_id": 2}}),
-            Response({"ok": True}),
-            Response({"ok": True}),
-        ]
+        http.post.return_value = Response({"ok": True})
         context = AsyncMock()
         context.__aenter__.return_value = http
-        with patch.dict(os.environ, {"TELEGRAM_STAGING_CHAT_ID": "123"}), \
-             patch.object(main.httpx, "AsyncClient", return_value=context), \
-             patch.object(main, "url_to_disk_file", side_effect=download):
+        with patch.object(main.httpx, "AsyncClient", return_value=context), \
+             patch.object(main, "url_to_disk_file", side_effect=download), \
+             patch.object(main.app, "save_file", new=AsyncMock(return_value=object())), \
+             patch.object(main.app, "invoke", new=AsyncMock(return_value=SimpleNamespace(photo=object()))) as invoke, \
+             patch.object(main.Photo, "_parse", side_effect=[
+                 SimpleNamespace(sizes=[SimpleNamespace(file_id="one")]),
+                 SimpleNamespace(sizes=[SimpleNamespace(file_id="two")]),
+             ]):
             await main.edit_inline_slideshow("inline-id", [
                 {"type": "image", "url": "first"},
                 {"type": "image", "url": "second"},
@@ -46,9 +46,7 @@ class SlideshowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["inline_message_id"], "inline-id")
         slideshow = payload["rich_message"]["blocks"][0]
         self.assertEqual([b["photo"]["media"] for b in slideshow["blocks"]], ["one", "two"])
+        self.assertEqual(invoke.await_count, 2)
+        self.assertIsInstance(invoke.await_args_list[0].args[0].peer, main.raw.types.InputPeerEmpty)
+        self.assertEqual(http.post.await_count, 1)
         self.assertTrue(all(not os.path.exists(path) for path in files))
-
-    async def test_missing_staging_chat_is_reported(self):
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "TELEGRAM_STAGING_CHAT_ID"):
-                await main.edit_inline_slideshow("id", [], "", "https://example.com")

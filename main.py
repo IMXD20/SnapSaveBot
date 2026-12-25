@@ -1,11 +1,10 @@
 import re
 import time
 import logging
-import os
 import asyncio
 import httpx
 
-from pyrogram import Client, filters
+from pyrogram import Client, filters, raw
 from pyrogram.types import (
     Message,
     InlineQuery,
@@ -16,6 +15,7 @@ from pyrogram.types import (
     InlineKeyboardButton,
     InputMediaPhoto,
     InputMediaVideo,
+    Photo,
 )
 
 from log_config import setup_logging
@@ -56,10 +56,7 @@ app = Client(
 
 
 async def edit_inline_slideshow(message_id: str, results: list[dict], caption: str, url: str) -> None:
-    """Upload photos to a staging chat, then replace the inline text with a slideshow."""
-    chat_id = os.environ.get("TELEGRAM_STAGING_CHAT_ID")
-    if not chat_id:
-        raise RuntimeError("Set TELEGRAM_STAGING_CHAT_ID to a chat the bot can post in")
+    """Upload photos without sending them, then edit the inline message."""
     token = app.bot_token
     blocks = []
     async with httpx.AsyncClient(timeout=120) as http:
@@ -70,21 +67,18 @@ async def edit_inline_slideshow(message_id: str, results: list[dict], caption: s
             if not path:
                 raise RuntimeError("image download failed")
             try:
-                with open(path, "rb") as photo:
-                    response = await http.post(
-                        f"https://api.telegram.org/bot{token}/sendPhoto",
-                        data={"chat_id": chat_id, "disable_notification": "true"},
-                        files={"photo": ("photo.jpg", photo, "image/jpeg")},
-                    )
-                payload = response.json()
-                if not payload.get("ok"):
+                uploaded = await app.save_file(path)
+                if not uploaded:
                     raise RuntimeError("Telegram photo upload failed")
-                sent = payload["result"]
-                file_id = sent["photo"][-1]["file_id"]
+                media = await app.invoke(raw.functions.messages.UploadMedia(
+                    peer=raw.types.InputPeerEmpty(),
+                    media=raw.types.InputMediaUploadedPhoto(file=uploaded),
+                ))
+                photo = Photo._parse(app, media.photo)
+                if not photo or not photo.sizes:
+                    raise RuntimeError("Telegram did not return a reusable photo")
+                file_id = photo.sizes[-1].file_id
                 blocks.append({"type": "photo", "photo": {"type": "photo", "media": file_id}})
-                await http.post(f"https://api.telegram.org/bot{token}/deleteMessage", json={
-                    "chat_id": chat_id, "message_id": sent["message_id"]
-                })
             finally:
                 cleanup_file(path)
         slideshow = {"type": "slideshow", "blocks": blocks}
