@@ -2,3 +2,6 @@ __pycache__
 my_bot.session
 *.session*
 .workbuddy-ai/
+.env
+.env.*
+!.env.example

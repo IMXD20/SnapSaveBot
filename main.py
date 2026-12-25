@@ -1,4 +1,5 @@
 import re
+import os
 import time
 import logging
 import asyncio
@@ -47,11 +48,18 @@ def placeholder_keyboard(url: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("🔗 Open post", url=url)]])
 
 
+def required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Set the {name} environment variable")
+    return value
+
+
 app = Client(
     "my_bot",
-    api_id=0,
-    api_hash="REDACTED_API_HASH",
-    bot_token="REDACTED_BOT_TOKEN",
+    api_id=int(required_env("TELEGRAM_API_ID")),
+    api_hash=required_env("TELEGRAM_API_HASH"),
+    bot_token=required_env("TELEGRAM_BOT_TOKEN"),
 )
 
 

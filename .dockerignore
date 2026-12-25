@@ -5,6 +5,8 @@ __pycache__
 *.session
 *.session-journal
 .workbuddy-ai
+.env
+.env.*
 research
 Dockerfile
 .dockerignore

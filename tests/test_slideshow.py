@@ -4,7 +4,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import main
+with patch.dict(os.environ, {
+    "TELEGRAM_API_ID": "12345",
+    "TELEGRAM_API_HASH": "test-api-hash",
+    "TELEGRAM_BOT_TOKEN": "12345:test-token",
+}):
+    import main
 
 
 class Response:
