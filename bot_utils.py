@@ -13,12 +13,12 @@ from extractors.utils import (
     url_to_disk_file,
     get_video_metadata,
     cleanup_file,
+    limit_caption,
 )
 
 log = logging.getLogger("snapsave.bot_utils")
 
 ALBUM_LIMIT = 10
-CAPTION_LIMIT = 40
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +43,7 @@ def _read_ytdlp_caption(work_dir: str, video_path: str | None = None) -> str | N
         text = (info.get("description") or info.get("title") or "").strip()
         if not text:
             return None
-        return text[: CAPTION_LIMIT - 1].rstrip() + "…" if len(text) > CAPTION_LIMIT else text
+        return limit_caption(text)
     return None
 
 
@@ -79,7 +79,7 @@ async def handle_media_download(client: Client, message: Message, media_data: li
     for media in media_data:
         if media["type"] == "image":
             io_file = await asyncio.to_thread(url_to_io_file, media["url"], "jpg")
-            pics.append(InputMediaPhoto(io_file, caption=media.get("caption")))
+            pics.append(InputMediaPhoto(io_file, caption=limit_caption(media.get("caption"))))
             continue
 
         if media["type"] != "video":
@@ -105,7 +105,7 @@ async def handle_media_download(client: Client, message: Message, media_data: li
                 duration=duration,
                 width=width,
                 height=height,
-                caption=media.get("caption"),
+                caption=limit_caption(media.get("caption")),
             )
         )
 

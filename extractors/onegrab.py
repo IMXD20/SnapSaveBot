@@ -2,22 +2,14 @@ import os
 
 import httpx
 
-from .utils import _req
+from .utils import _req, limit_caption
 
 API_ENDPOINT = "https://api.onegrab.fun/api/snap"
 API_KEY = os.getenv("ONEGRAB_API_KEY", "LAWDELASSAN")
 
-MAX_CAPTION_LEN = 40
-
-
 def _clean_caption(title) -> str | None:
-    """Title doubles as the caption; limit it to 40 characters."""
-    if not isinstance(title, str):
-        return None
-    text = title.strip()
-    if not text:
-        return None
-    return text[:MAX_CAPTION_LEN]
+    """Title doubles as the caption."""
+    return limit_caption(title)
 
 
 async def get_media_data(post_url: str) -> dict:

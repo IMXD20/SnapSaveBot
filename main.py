@@ -21,7 +21,7 @@ from pyrogram.types import (
 from log_config import setup_logging
 from extractors.media import get_media_data
 from extractors.tiktok import is_slideshow
-from extractors.utils import cleanup_file
+from extractors.utils import cleanup_file, limit_caption
 from bot_utils import (
     handle_media_download,
     download_as_ytdlp,
@@ -224,7 +224,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
 
         results = data["results"]
         first = results[0]
-        caption = first.get("caption") or ""
+        caption = limit_caption(first.get("caption")) or ""
 
         if first["type"] == "image" and sum(m.get("type") == "image" for m in results) > 1:
             await edit_inline_slideshow(message_id, results, caption, url, user_id)

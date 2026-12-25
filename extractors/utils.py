@@ -1,5 +1,17 @@
 import os
 import io
+
+
+def limit_caption(value: str | None) -> str | None:
+    """Keep at most two explicit lines and 40 characters, including an ellipsis."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    lines = text.splitlines()
+    shortened = "\n".join(lines[:2])
+    if len(lines) > 2 or len(shortened) > 40:
+        return shortened[:39].rstrip() + "…"
+    return shortened
 import uuid
 import json
 import time
