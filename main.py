@@ -1,6 +1,9 @@
 import re
 import time
 import logging
+import os
+import asyncio
+import httpx
 
 from pyrogram import Client, filters
 from pyrogram.types import (
@@ -25,6 +28,7 @@ from bot_utils import (
     build_inline_video,
     build_inline_photo,
 )
+from extractors.utils import url_to_disk_file
 
 setup_logging()
 log = logging.getLogger("snapsave")
@@ -49,6 +53,51 @@ app = Client(
     api_hash="REDACTED_API_HASH",
     bot_token="REDACTED_BOT_TOKEN",
 )
+
+
+async def edit_inline_slideshow(message_id: str, results: list[dict], caption: str, url: str) -> None:
+    """Upload photos to a staging chat, then replace the inline text with a slideshow."""
+    chat_id = os.environ.get("TELEGRAM_STAGING_CHAT_ID")
+    if not chat_id:
+        raise RuntimeError("Set TELEGRAM_STAGING_CHAT_ID to a chat the bot can post in")
+    token = app.bot_token
+    blocks = []
+    async with httpx.AsyncClient(timeout=120) as http:
+        for item in results:
+            if item.get("type") != "image":
+                continue
+            path = await asyncio.to_thread(url_to_disk_file, item["url"], "jpg")
+            if not path:
+                raise RuntimeError("image download failed")
+            try:
+                with open(path, "rb") as photo:
+                    response = await http.post(
+                        f"https://api.telegram.org/bot{token}/sendPhoto",
+                        data={"chat_id": chat_id, "disable_notification": "true"},
+                        files={"photo": ("photo.jpg", photo, "image/jpeg")},
+                    )
+                payload = response.json()
+                if not payload.get("ok"):
+                    raise RuntimeError("Telegram photo upload failed")
+                sent = payload["result"]
+                file_id = sent["photo"][-1]["file_id"]
+                blocks.append({"type": "photo", "photo": {"type": "photo", "media": file_id}})
+                await http.post(f"https://api.telegram.org/bot{token}/deleteMessage", json={
+                    "chat_id": chat_id, "message_id": sent["message_id"]
+                })
+            finally:
+                cleanup_file(path)
+        slideshow = {"type": "slideshow", "blocks": blocks}
+        rich_blocks = [slideshow]
+        if caption:
+            rich_blocks.append({"type": "paragraph", "text": caption})
+        response = await http.post(f"https://api.telegram.org/bot{token}/editMessageText", json={
+            "inline_message_id": message_id,
+            "rich_message": {"blocks": rich_blocks},
+            "reply_markup": {"inline_keyboard": [[{"text": "🔗 Open post", "url": url}]]},
+        })
+        if not response.json().get("ok"):
+            raise RuntimeError("Telegram rich slideshow edit failed")
 
 
 def check_rate_limit(user_id: int) -> bool:
@@ -181,6 +230,10 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
         results = data["results"]
         first = results[0]
         caption = first.get("caption") or ""
+
+        if first["type"] == "image" and sum(m.get("type") == "image" for m in results) > 1:
+            await edit_inline_slideshow(message_id, results, caption, url)
+            return
 
         if first["type"] == "video":
             path, thumb, duration, width, height = await build_inline_video(first)
