@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 with patch.dict(os.environ, {
-    "TELEGRAM_API_ID": "12345",
-    "TELEGRAM_API_HASH": "test-api-hash",
-    "TELEGRAM_BOT_TOKEN": "12345:test-token",
+    "API_ID": "12345",
+    "API_HASH": "test-api-hash",
+    "BOT_TOKEN": "12345:test-token",
 }):
     import main
 
