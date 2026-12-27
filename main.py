@@ -3,6 +3,8 @@ import os
 import time
 import logging
 import asyncio
+from urllib.parse import urlsplit
+
 import httpx
 from dotenv import load_dotenv
 
@@ -23,6 +25,7 @@ from pyrogram.types import (
 from log_config import setup_logging
 from extractors.media import get_media_data
 from extractors.tiktok import is_slideshow
+from extractors.x import POST_URL as X_POST_URL
 from extractors.utils import cleanup_file, limit_caption
 from bot_utils import (
     handle_media_download,
@@ -39,7 +42,7 @@ log = logging.getLogger("snapsave")
 MAX_REQUESTS_PER_MINUTE = 6
 MAX_TRACKED_USERS = 500
 
-URL_REGEX = r"https?://[^\s]*(?:instagram\.com|tiktok\.com)/[^\s]+"
+URL_REGEX = rf"(?i)(?:https?://(?:[a-z0-9-]+\.)*(?:instagram\.com|tiktok\.com)/[^\s]+|{X_POST_URL})"
 
 rate_limit_dict: dict[int, list[float]] = {}
 
@@ -125,8 +128,17 @@ def check_rate_limit(user_id: int) -> bool:
 
 
 def first_url(text: str) -> str | None:
-    urls = re.findall(URL_REGEX, text or "")
-    return urls[0] if urls else None
+    match = re.search(URL_REGEX, text or "")
+    return match[0] if match else None
+
+
+def platform_name(url: str) -> str:
+    host = urlsplit(url).hostname or ""
+    if host == "instagram.com" or host.endswith(".instagram.com"):
+        return "Instagram"
+    if host == "tiktok.com" or host.endswith(".tiktok.com"):
+        return "TikTok"
+    return "X"
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +146,7 @@ def first_url(text: str) -> str | None:
 # ---------------------------------------------------------------------------
 @app.on_message(filters.regex(URL_REGEX) & filters.text & filters.private)
 async def handle_url(client: Client, message: Message):
-    """Download media from any Instagram or TikTok URL."""
+    """Download media from a supported post URL."""
     user_id = message.from_user.id
 
     if not check_rate_limit(user_id):
@@ -151,7 +163,7 @@ async def handle_url(client: Client, message: Message):
     log.info("msg  user=%s url=%s", user_id, url)
 
     # TikTok videos: yt-dlp. TikTok albums and all Instagram: onegrab API.
-    if "tiktok.com/" in url and not await is_slideshow(url):
+    if platform_name(url) == "TikTok" and not await is_slideshow(url):
         if await download_as_ytdlp(client, message, url):
             return
         # yt-dlp failed — fall through and let the API try
@@ -185,7 +197,7 @@ async def handle_inline_query(client: Client, inline_query: InlineQuery):
         await inline_query.answer([], cache_time=0, is_personal=True)
         return
 
-    platform = "Instagram" if "instagram.com/" in url else "TikTok"
+    platform = platform_name(url)
 
     await inline_query.answer(
         [
@@ -219,7 +231,7 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
             log.warning("inline edit_text failed: %s", str(e)[:120])
 
     if not url:
-        return await edit_text("❌ Send an Instagram or TikTok link.")
+        return await edit_text("❌ Send an Instagram, TikTok, or X post link.")
 
     if not check_rate_limit(user_id):
         return await edit_text("⏰ Rate limit exceeded. Try again in a minute.")
