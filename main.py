@@ -162,11 +162,11 @@ async def handle_url(client: Client, message: Message):
 
     log.info("msg  user=%s url=%s", user_id, url)
 
-    # TikTok videos: yt-dlp. TikTok albums and all Instagram: onegrab API.
+    # TikTok videos use yt-dlp; photo albums are extracted from TikTok.
     if platform_name(url) == "TikTok" and not await is_slideshow(url):
         if await download_as_ytdlp(client, message, url):
             return
-        # yt-dlp failed — fall through and let the API try
+        # Fall through to the TikTok extractor.
 
     status = await message.reply_text("⏳ Downloading...", quote=True)
     try:
@@ -283,3 +283,4 @@ async def handle_chosen_inline_result(client: Client, chosen_result: ChosenInlin
 if __name__ == "__main__":
     log.info("bot starting")
     app.run()
+

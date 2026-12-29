@@ -1,26 +1,13 @@
 """Route post URLs to their media providers."""
-
-import logging
 import re
 from urllib.parse import urlsplit
-
-from .onegrab import get_media_data as _onegrab
 from .snapinsta import get_media_data as _snapinsta
-
+from .tiktok import get_media_data as _tiktok
 from .x import POST_HOST, get_media_data as _x
 
-log = logging.getLogger("snapsave.extractors")
-
-
 async def get_media_data(url: str) -> dict:
-    host = urlsplit(url).hostname or ""
-    if re.fullmatch(POST_HOST, host):
-        return await _x(url)
-
-    data = await _onegrab(url)
-    if "error" in data and (host == "instagram.com" or host.endswith(".instagram.com")):
-        log.warning("onegrab failed for %s, trying snapinsta", url)
-        fallback = await _snapinsta(url)
-        if "results" in fallback:
-            return fallback
-    return data
+    host = (urlsplit(url).hostname or "").lower()
+    if re.fullmatch(POST_HOST, host): return await _x(url)
+    if host == "tiktok.com" or host.endswith(".tiktok.com"): return await _tiktok(url)
+    if host == "instagram.com" or host.endswith(".instagram.com"): return await _snapinsta(url)
+    return {"error": "❌ Unsupported post URL."}
