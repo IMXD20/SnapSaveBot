@@ -1,6 +1,5 @@
 pyrotgfork
 tgcrypto
 httpx
-curl_cffi
 yt-dlp
 python-dotenv
