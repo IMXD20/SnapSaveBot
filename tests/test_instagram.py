@@ -85,3 +85,24 @@ class InstagramWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(third, {"results": direct})
         self.assertEqual(fetch.await_count, 2)
         self.assertEqual(snapsave.await_count, 2)
+
+    async def test_usable_error_when_both_providers_fail(self):
+        fetch = AsyncMock(side_effect=RuntimeError("HTTP 429 from embed"))
+        snapsave = AsyncMock(return_value={"error": "❌ SnapSave found no media"})
+        with patch.object(instagram, "_fetch_instagram", fetch), \
+             patch.object(instagram, "_snapsave", snapsave), \
+             patch.object(instagram.time, "monotonic", return_value=1000.0):
+            result = await instagram.get_media_data(URL)
+        self.assertIn("Instagram direct failed", result["error"])
+        self.assertIn("HTTP 429 from embed", result["error"])
+        self.assertIn("SnapSave found no media", result["error"])
+
+    async def test_usable_error_when_embed_has_no_media(self):
+        fetch = AsyncMock(return_value=None)
+        snapsave = AsyncMock(return_value={"error": "❌ SnapSave error: timeout"})
+        with patch.object(instagram, "_fetch_instagram", fetch), \
+             patch.object(instagram, "_snapsave", snapsave), \
+             patch.object(instagram.time, "monotonic", return_value=1000.0):
+            result = await instagram.get_media_data(URL)
+        self.assertIn("No media found in Instagram embed page", result["error"])
+        self.assertIn("SnapSave error: timeout", result["error"])

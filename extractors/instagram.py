@@ -87,15 +87,30 @@ async def get_media_data(post_url: str) -> dict:
     """Try Instagram directly, then fall back to SnapSave for three hours."""
     global _blocked_until
     if time.monotonic() >= _blocked_until:
+        reason = "No media found in Instagram embed page"
         try:
             results = await _fetch_instagram(post_url)
         except Exception as exc:
             results = None
-            log.warning("Instagram direct failed: %s", exc)
+            reason = str(exc).strip() or type(exc).__name__
+            log.warning("Instagram direct failed: %s", reason)
         if results:
             return {"results": results}
         _blocked_until = time.monotonic() + COOLDOWN_SECONDS
         log.warning(
-            "Instagram direct failed; using SnapSave and skipping Instagram for 3 hours"
+            "Instagram direct failed (%s); using SnapSave and skipping Instagram for 3 hours",
+            reason,
         )
+        fallback = await _snapsave(post_url)
+        if "results" in fallback:
+            return fallback
+        fallback_error = (
+            str(fallback.get("error") or "SnapSave failed").lstrip("❌ ").strip()
+        )
+        return {
+            "error": (
+                f"❌ Instagram direct failed: {reason[:100]}; "
+                f"SnapSave: {fallback_error[:100]}"
+            )
+        }
     return await _snapsave(post_url)
