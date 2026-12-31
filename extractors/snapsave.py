@@ -1,5 +1,6 @@
 """SnapSave extractor — Instagram media via snapsave.app."""
 
+import asyncio
 import base64
 import json
 import re
@@ -10,6 +11,8 @@ import httpx
 from .utils import limit_caption
 
 BASE = "https://snapsave.app"
+MAX_RETRIES = 3
+RETRY_DELAY_SECONDS = 1
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -138,9 +141,13 @@ async def get_media_data(post_url: str) -> dict:
         async with httpx.AsyncClient(
             headers=HEADERS, timeout=60, follow_redirects=True
         ) as client:
-            response = await client.post(
-                f"{BASE}/action.php?lang=en", data={"url": post_url}
-            )
+            for attempt in range(MAX_RETRIES + 1):
+                response = await client.post(
+                    f"{BASE}/action.php?lang=en", data={"url": post_url}
+                )
+                if response.status_code != 500 or attempt == MAX_RETRIES:
+                    break
+                await asyncio.sleep(RETRY_DELAY_SECONDS)
             response.raise_for_status()
             page = _unpack(response.text)
         results = _map_page(page)
